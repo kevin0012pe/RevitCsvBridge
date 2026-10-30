@@ -1,0 +1,552 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Data;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Windows;
+using System.Windows.Data;
+using System.Windows.Input;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Microsoft.Win32;
+using RevitCsvBridge.Core;
+using ParameterDefinition = RevitCsvBridge.Core.ParameterDefinition;
+using MessageBox = System.Windows.MessageBox;
+
+namespace RevitCsvBridge.ViewModels;
+
+/// <summary>Modal command UI: all model operations use the command-thread gateway.</summary>
+public sealed class RevitCsvBridgeViewModel : ObservableObject
+{
+    private const long MaxCsvBytes = 64L * 1024 * 1024;
+    private readonly IModelGateway _gateway;
+    private readonly string _presetFolder;
+    private readonly List<RelayCommand> _commands = new();
+    private IReadOnlyList<SourceSnapshot>? _snapshots;
+    private ImportPlan? _plan;
+    private bool _suppressCategoryEvents;
+    private bool _suppressSourceEvents;
+    private bool _sourcesInitialized;
+    private bool _catalogReady;
+    private bool _clearEmptyText;
+    private bool _validateModelChanges = true;
+    private string _search = "";
+    private string _presetName = "Nuevo preset";
+    private string _presetId = Guid.NewGuid().ToString("D");
+    private string _delimiter = ",";
+    private string _status = "Seleccione los archivos de origen, las categorías y pulse Analizar parámetros.";
+    private string _importPath = "";
+    private string _importSummary = "Seleccione el CSV junto a su archivo .revitcsv.json y genere la vista previa.";
+    private string _reportStatus = "Sin previsualizar";
+    private SavedPreset? _selectedPreset;
+    private ColumnEditor? _selectedColumn;
+    private GroupEditor _filters;
+    private DataView _exportPreview = new DataTable().DefaultView;
+    private IReadOnlyList<ParameterChange> _changes = Array.Empty<ParameterChange>();
+    private IReadOnlyList<ImportIssue> _issues = Array.Empty<ImportIssue>();
+
+    public RevitCsvBridgeViewModel(IModelGateway gateway, string? presetFolder = null)
+    {
+        _gateway = gateway ?? throw new ArgumentNullException(nameof(gateway));
+        _presetFolder = presetFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RevitCsvBridge", "Presets");
+        _filters = new GroupEditor(Parameters, InvalidateExportPreview);
+        ParameterView = CollectionViewSource.GetDefaultView(Parameters);
+        ParameterView.Filter = item => item is ParameterChoice choice &&
+            (Search.Length == 0 || choice.Label.IndexOf(Search, StringComparison.CurrentCultureIgnoreCase) >= 0 || choice.Detail.IndexOf(Search, StringComparison.OrdinalIgnoreCase) >= 0);
+        Columns.CollectionChanged += (_, _) => { InvalidateExportPreview(); RefreshCommands(); };
+        AnalyzeCommand = Command(Analyze, () => Sources.Any(s => s.IsSelected && s.IsAvailable) && Categories.Any(c => c.IsSelected));
+        RefreshSourcesCommand = Command(RefreshSources);
+        SelectAllSourcesCommand = Command(() => SetSources(true));
+        ClearSourcesCommand = Command(() => SetSources(false));
+        SelectAllCategoriesCommand = Command(() => SetCategories(true));
+        ClearCategoriesCommand = Command(() => SetCategories(false));
+        AddColumnsCommand = Command(AddColumns, () => CatalogReady);
+        RemoveColumnCommand = Command(() => { if (SelectedColumn != null) Columns.Remove(SelectedColumn); SelectedColumn = null; }, () => SelectedColumn != null);
+        MoveColumnUpCommand = Command(() => MoveColumn(-1), () => SelectedColumn != null && Columns.IndexOf(SelectedColumn) > 0);
+        MoveColumnDownCommand = Command(() => MoveColumn(1), () => SelectedColumn != null && Columns.IndexOf(SelectedColumn) < Columns.Count - 1);
+        PreviewExportCommand = Command(PreviewExport, () => CatalogReady && Columns.Count > 0);
+        ExportCommand = Command(Export, () => CatalogReady && Columns.Count > 0);
+        NewPresetCommand = Command(NewPreset);
+        SavePresetCommand = Command(SavePreset, () => CatalogReady && Columns.Count > 0);
+        LoadPresetCommand = Command(() => { if (SelectedPreset != null) LoadPreset(SelectedPreset.Path); }, () => SelectedPreset != null);
+        ExportPresetCommand = Command(ExportPreset, () => CatalogReady && Columns.Count > 0);
+        ImportPresetCommand = Command(ImportPreset);
+        BrowseImportCommand = Command(BrowseImport);
+        PreviewImportCommand = Command(PreviewImport, () => !string.IsNullOrWhiteSpace(ImportPath));
+        ApplyCommand = Command(Apply, () => CanApply);
+        SaveReportCommand = Command(SaveReport, () => Changes.Count > 0 || Issues.Count > 0 || _reportStatus != "Sin previsualizar");
+        TryRun(RefreshSources);
+        TryRun(RefreshPresets);
+    }
+
+    public ObservableCollection<ModelSourceChoice> Sources { get; } = new();
+    public ObservableCollection<CategoryChoice> Categories { get; } = new();
+    public ObservableCollection<ParameterChoice> Parameters { get; } = new();
+    public ICollectionView ParameterView { get; }
+    public ObservableCollection<ColumnEditor> Columns { get; } = new();
+    public ObservableCollection<SavedPreset> Presets { get; } = new();
+    public ColumnEditor? SelectedColumn { get => _selectedColumn; set { if (SetProperty(ref _selectedColumn, value)) RefreshCommands(); } }
+    public SavedPreset? SelectedPreset { get => _selectedPreset; set { if (SetProperty(ref _selectedPreset, value)) RefreshCommands(); } }
+    public string Search { get => _search; set { if (SetProperty(ref _search, value ?? "")) ParameterView.Refresh(); } }
+    public string PresetName { get => _presetName; set => SetProperty(ref _presetName, value ?? ""); }
+    public string Delimiter { get => _delimiter; set { if (SetProperty(ref _delimiter, value ?? ",")) InvalidateExportPreview(); } }
+    public bool ClearEmptyText { get => _clearEmptyText; set { if (SetProperty(ref _clearEmptyText, value)) InvalidateImport("Cambió la política de celdas vacías. Genere nuevamente la vista previa."); } }
+    public bool ValidateModelChanges { get => _validateModelChanges; set { if (SetProperty(ref _validateModelChanges, value)) InvalidateImport("Cambió la validación desde la exportación. Genere nuevamente la vista previa."); } }
+    public bool CatalogReady { get => _catalogReady; private set { if (SetProperty(ref _catalogReady, value)) RefreshCommands(); } }
+    public GroupEditor Filters { get => _filters; private set => SetProperty(ref _filters, value); }
+    public string Status { get => _status; private set => SetProperty(ref _status, value); }
+    public string ImportPath { get => _importPath; set { if (SetProperty(ref _importPath, value ?? "")) { InvalidateImport("Archivo cambiado. Genere la vista previa antes de aplicar."); RefreshCommands(); } } }
+    public DataView ExportPreview { get => _exportPreview; private set => SetProperty(ref _exportPreview, value); }
+    public IReadOnlyList<ParameterChange> Changes { get => _changes; private set => SetProperty(ref _changes, value); }
+    public IReadOnlyList<ImportIssue> Issues { get => _issues; private set => SetProperty(ref _issues, value); }
+    public bool CanApply => _plan?.CanApply == true;
+    public string ImportSummary { get => _importSummary; private set => SetProperty(ref _importSummary, value); }
+    public ICommand AnalyzeCommand { get; }
+    public ICommand RefreshSourcesCommand { get; }
+    public ICommand SelectAllSourcesCommand { get; }
+    public ICommand ClearSourcesCommand { get; }
+    public ICommand SelectAllCategoriesCommand { get; }
+    public ICommand ClearCategoriesCommand { get; }
+    public ICommand AddColumnsCommand { get; }
+    public ICommand RemoveColumnCommand { get; }
+    public ICommand MoveColumnUpCommand { get; }
+    public ICommand MoveColumnDownCommand { get; }
+    public ICommand PreviewExportCommand { get; }
+    public ICommand ExportCommand { get; }
+    public ICommand NewPresetCommand { get; }
+    public ICommand SavePresetCommand { get; }
+    public ICommand LoadPresetCommand { get; }
+    public ICommand ExportPresetCommand { get; }
+    public ICommand ImportPresetCommand { get; }
+    public ICommand BrowseImportCommand { get; }
+    public ICommand PreviewImportCommand { get; }
+    public ICommand ApplyCommand { get; }
+    public ICommand SaveReportCommand { get; }
+
+    private ICommand Command(Action execute, Func<bool>? canExecute = null)
+    {
+        var command = canExecute == null ? new RelayCommand(() => TryRun(execute)) : new RelayCommand(() => TryRun(execute), canExecute);
+        _commands.Add(command); return command;
+    }
+    private void RefreshCommands() { foreach (var command in _commands) command.NotifyCanExecuteChanged(); OnPropertyChanged(nameof(CanApply)); }
+    private void RefreshSources()
+    {
+        InvalidateCatalog();
+        var selected = new HashSet<string>(Sources.Where(s => s.IsSelected).Select(s => s.Source.Id), StringComparer.Ordinal);
+        var sources = _gateway.GetSources();
+        _suppressSourceEvents = true;
+        try
+        {
+            Sources.Clear();
+            foreach (var source in sources)
+            {
+                var choice = new ModelSourceChoice(source) { IsSelected = !_sourcesInitialized ? source.IsHost : selected.Contains(source.Id) };
+                choice.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ModelSourceChoice.IsSelected) && !_suppressSourceEvents) TryRun(SourcesChanged); };
+                Sources.Add(choice);
+            }
+            _sourcesInitialized = true;
+        }
+        finally { _suppressSourceEvents = false; }
+        SourcesChanged();
+    }
+    private void SetSources(bool selected)
+    {
+        _suppressSourceEvents = true;
+        try { foreach (var source in Sources) source.IsSelected = selected; }
+        finally { _suppressSourceEvents = false; }
+        SourcesChanged();
+    }
+    private void SourcesChanged()
+    {
+        InvalidateCatalog();
+        var selectedCategories = new HashSet<string>(Categories.Where(c => c.IsSelected).Select(c => c.Category.Key), StringComparer.Ordinal);
+        Categories.Clear();
+        var sourceIds = SelectedSourceIds();
+        if (sourceIds.Count > 0)
+            foreach (var category in _gateway.GetCategoriesForSources(sourceIds).OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase))
+            {
+                var choice = new CategoryChoice(category) { IsSelected = selectedCategories.Contains(category.Key) };
+                choice.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(CategoryChoice.IsSelected) && !_suppressCategoryEvents) InvalidateCatalog(); };
+                Categories.Add(choice);
+            }
+        Status = sourceIds.Count == 0 ? "Marque al menos un archivo de origen." : $"{sourceIds.Count} archivos seleccionados. Elija categorías y analice los parámetros. Los vínculos se exportan por archivo.";
+        RefreshCommands();
+    }
+    private List<string> SelectedSourceIds() => Sources.Where(s => s.IsSelected && s.IsAvailable).Select(s => s.Source.Id).ToList();
+    private void SetCategories(bool selected)
+    {
+        _suppressCategoryEvents = true;
+        try { foreach (var category in Categories) category.IsSelected = selected; }
+        finally { _suppressCategoryEvents = false; }
+        InvalidateCatalog();
+    }
+    private void InvalidateCatalog()
+    {
+        CatalogReady = false; _snapshots = null; InvalidateExportPreview();
+        Status = "Cambió la selección. Analice nuevamente: se restablecerán las columnas y filtros.";
+        RefreshCommands();
+    }
+    private void InvalidateExportPreview() => ExportPreview = new DataTable().DefaultView;
+    private void Analyze()
+    {
+        if ((Columns.Count > 0 || Filters.Children.Count > 0) && !Confirm("Al analizar se restablecerán las columnas y filtros actuales. Guarde primero el preset si desea conservarlos. ¿Continuar?")) return;
+        CaptureCatalog();
+        var snapshots = _snapshots ?? throw new InvalidOperationException("No se pudieron analizar los archivos de origen.");
+        Status = $"{snapshots.Sum(s => s.Snapshot.Elements.Count)} elementos en {snapshots.Count} archivos; {Parameters.Count} parámetros disponibles. Seleccione los parámetros y añada columnas.";
+    }
+    private void CaptureCatalog()
+    {
+        var keys = Categories.Where(c => c.IsSelected).Select(c => c.Category.Key).ToList();
+        if (keys.Count == 0) throw new InvalidOperationException("Seleccione al menos una categoría.");
+        CatalogReady = false; _snapshots = null;
+        var snapshots = _gateway.CaptureSources(SelectedSourceIds(), keys);
+        var definitions = snapshots.SelectMany(s => s.Snapshot.Elements.SelectMany(e => e.Parameters)
+            .Select(p => new { Definition = p.Definition, SourceName = s.Source.Name }))
+            .GroupBy(p => p.Definition.Identity, StringComparer.Ordinal)
+            .OrderBy(g => g.First().Definition.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(g => g.First().Definition.Scope).ToList();
+        Parameters.Clear();
+        foreach (var group in definitions)
+        {
+            var definition = group.First().Definition;
+            if (group.Any(p => p.Definition.Kind != definition.Kind || p.Definition.SpecId != definition.SpecId))
+                throw new FormatException("El parámetro «" + definition.Name + "» tiene tipos de datos diferentes entre archivos. Exporte esos archivos por separado.");
+            bool ambiguousName = definitions.Count(g => g.First().Definition.Name == definition.Name && g.First().Definition.Scope == definition.Scope) > 1;
+            Parameters.Add(new ParameterChoice(definition, string.Join(", ", group.Select(p => p.SourceName).Distinct()), ambiguousName));
+        }
+        Columns.Clear(); SelectedColumn = null;
+        Filters = new GroupEditor(Parameters, InvalidateExportPreview);
+        _snapshots = snapshots; CatalogReady = true;
+    }
+    private void AddColumns()
+    {
+        foreach (var parameter in Parameters.Where(p => p.IsSelected))
+        {
+            if (Columns.Any(c => c.Parameter.Definition.Identity == parameter.Definition.Identity)) continue;
+            string root = parameter.Definition.Name + (parameter.Definition.Scope == ParameterScope.Type ? " [Tipo]" : "");
+            string header = root; int suffix = 2;
+            while (Columns.Any(c => c.Header.Equals(header, StringComparison.OrdinalIgnoreCase)) || header.StartsWith("__", StringComparison.Ordinal)) header = root.TrimStart('_') + " (" + suffix++ + ")";
+            AddColumn(parameter, header);
+            parameter.IsSelected = false;
+        }
+        Status = $"{Columns.Count} columnas seleccionadas. Puede cambiar sus encabezados y orden.";
+    }
+    private void AddColumn(ParameterChoice choice, string header)
+    {
+        var column = new ColumnEditor(choice, header);
+        column.PropertyChanged += (_, _) => InvalidateExportPreview();
+        Columns.Add(column);
+    }
+    private void MoveColumn(int offset)
+    {
+        if (SelectedColumn == null) return;
+        int index = Columns.IndexOf(SelectedColumn), target = index + offset;
+        if (index >= 0 && target >= 0 && target < Columns.Count) Columns.Move(index, target);
+        RefreshCommands();
+    }
+    private Preset CurrentPreset()
+    {
+        if (!CatalogReady || _snapshots == null) throw new InvalidOperationException("Analice las categorías antes de continuar.");
+        var preset = new Preset
+        {
+            Id = _presetId, Name = PresetName.Trim(), CategoryKeys = Categories.Where(c => c.IsSelected).Select(c => c.Category.Key).ToList(),
+            Delimiter = Delimiter, EmptyCellPolicy = ClearEmptyText ? EmptyCellPolicy.ClearText : EmptyCellPolicy.Keep,
+            Filter = Filters.ToNode(), Columns = Columns.Select(c => new ExportColumn { Header = c.Header, Parameter = c.Parameter.Definition }).ToList()
+        };
+        PresetStore.Validate(preset); return preset;
+    }
+    private List<SourceExport> CreateExports()
+    {
+        var preset = CurrentPreset();
+        // Recapture before every export. The adapter and core reject changed definitions.
+        var current = _gateway.CaptureSources(SelectedSourceIds(), preset.CategoryKeys);
+        var exports = SourceExportService.CreateExports(current, preset);
+        if (exports.Count == 0) throw new InvalidOperationException("Seleccione al menos un archivo de origen y vuelva a analizar.");
+        return exports;
+    }
+    private void ShowExportPreview(IReadOnlyList<SourceExport> exports)
+    {
+        var table = new DataTable { Locale = CultureInfo.InvariantCulture };
+        var headers = CsvCodec.Parse(exports[0].Bundle.Csv, exports[0].Bundle.Manifest.Delimiter[0])[0];
+        string sourceHeader = "Archivo de origen";
+        while (headers.Contains(sourceHeader)) sourceHeader += " (origen)";
+        table.Columns.Add(sourceHeader, typeof(string));
+        var mixedUnits = new HashSet<string>(exports.SelectMany(e => e.Bundle.Manifest.Columns)
+            .GroupBy(c => c.Parameter.Identity, StringComparer.Ordinal)
+            .Where(g => g.Select(c => c.Parameter.UnitId).Distinct(StringComparer.Ordinal).Count() > 1).Select(g => g.Key), StringComparer.Ordinal);
+        string unitsHeader = "Unidades del archivo";
+        if (mixedUnits.Count > 0)
+        {
+            while (headers.Contains(unitsHeader) || unitsHeader == sourceHeader) unitsHeader += " (origen)";
+            table.Columns.Add(unitsHeader, typeof(string));
+        }
+        foreach (var header in headers) table.Columns.Add(header, typeof(string));
+        foreach (var export in exports)
+        {
+            var rows = CsvCodec.Parse(export.Bundle.Csv, export.Bundle.Manifest.Delimiter[0]);
+            var origin = new List<object> { export.Source.Name };
+            if (mixedUnits.Count > 0) origin.Add(string.Join("; ", export.Bundle.Manifest.Columns.Where(c => mixedUnits.Contains(c.Parameter.Identity))
+                .Select(c => c.Header + ": " + (c.Parameter.UnitLabel.Length > 0 ? c.Parameter.UnitLabel : c.Parameter.UnitId))));
+            foreach (var row in rows.Skip(1).Take(100 - table.Rows.Count))
+                table.Rows.Add(origin.Concat(row.Cast<object>()).ToArray());
+        }
+        ExportPreview = table.DefaultView;
+        int count = exports.Sum(e => e.Bundle.Manifest.Rows.Count);
+        Status = $"{count} elementos en {exports.Count} archivos. Vista previa: {table.Rows.Count} filas. Se exportará un CSV y un JSON por archivo de origen.";
+    }
+    private void PreviewExport() => ShowExportPreview(CreateExports());
+    private void Export()
+    {
+        var exports = CreateExports(); ShowExportPreview(exports);
+        var dialog = CsvSaveDialog(exports.Count == 1 ? "Exportar valores de parámetros" : $"Exportar {exports.Count} archivos: elija carpeta y nombre base", SafeFileName(PresetName) + ".csv");
+        if (exports.Count > 1) dialog.OverwritePrompt = false;
+        if (dialog.ShowDialog() != true) return;
+        string directory = Path.GetDirectoryName(dialog.FileName)!;
+        string basename = Path.GetFileNameWithoutExtension(dialog.FileName);
+        var paths = exports.Select((e, i) => exports.Count == 1 ? dialog.FileName : BatchCsvPath(directory, basename, e.Bundle.Manifest.ModelTitle, i + 1)).ToList();
+        var overwritten = paths.SelectMany(p => new[] { p, Path.ChangeExtension(p, ".revitcsv.json") }).Where(File.Exists).ToList();
+        if (overwritten.Count > 0 && !Confirm("Se reemplazarán estos archivos:\n" + string.Join("\n", overwritten) + "\n\n¿Continuar?")) return;
+        int saved = 0;
+        try { for (; saved < exports.Count; saved++) ExchangeService.Save(paths[saved], exports[saved].Bundle); }
+        catch (Exception ex)
+        {
+            throw new IOException($"Se guardaron {saved} de {exports.Count} pares CSV/JSON en {directory}. Falló el archivo {Path.GetFileName(paths[saved])}. " + ex.Message, ex);
+        }
+        Status = $"Exportados {exports.Sum(e => e.Bundle.Manifest.Rows.Count)} elementos en {exports.Count} pares CSV/JSON: {directory}. Para importar, abra el RVT de origen correspondiente.";
+    }
+    private static string BatchCsvPath(string directory, string basename, string modelTitle, int index)
+    {
+        // Reserve room for the longer sidecar extension and ExchangeService's temporary/backup suffix.
+        int stemBudget = Math.Min(205, 259 - directory.Length - 1 - ".revitcsv.json".Length - 37);
+        string separator = " - " + index.ToString("00", CultureInfo.InvariantCulture) + " - ";
+        if (stemBudget < separator.Length + 12) throw new IOException("La carpeta de exportación tiene una ruta demasiado larga. Elija una carpeta con una ruta más corta.");
+        string title = SafeFileName(modelTitle);
+        int titleBudget = Math.Min(80, (stemBudget - separator.Length) / 2);
+        int baseBudget = stemBudget - separator.Length - Math.Min(title.Length, titleBudget);
+        string stem = basename.Substring(0, Math.Min(basename.Length, baseBudget)).TrimEnd('.', ' ') + separator +
+            title.Substring(0, Math.Min(title.Length, titleBudget)).TrimEnd('.', ' ');
+        return Path.Combine(directory, stem + ".csv");
+    }
+
+    private void NewPreset()
+    {
+        _presetId = Guid.NewGuid().ToString("D"); PresetName = "Nuevo preset"; SelectedPreset = null;
+        Columns.Clear(); Filters = new GroupEditor(Parameters, InvalidateExportPreview); Delimiter = ","; ClearEmptyText = false;
+        foreach (var parameter in Parameters) parameter.IsSelected = false;
+        Status = "Nuevo preset. Las categorías actuales se conservan; elija columnas y filtros.";
+    }
+    private void RefreshPresets()
+    {
+        Directory.CreateDirectory(_presetFolder);
+        var selectedPath = SelectedPreset?.Path;
+        Presets.Clear(); int invalid = 0;
+        foreach (var path in Directory.EnumerateFiles(_presetFolder, "*.json").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+        {
+            try { var preset = PresetStore.Load(path); Presets.Add(new SavedPreset(preset.Name, path)); }
+            catch (Exception ex) when (ex is FormatException || ex is IOException || ex is UnauthorizedAccessException) { invalid++; Log(ex); }
+        }
+        SelectedPreset = Presets.FirstOrDefault(p => p.Path == selectedPath);
+        if (invalid > 0) Status = $"Se omitieron {invalid} presets no válidos. Revise el registro local de RevitCsvBridge.";
+    }
+    private void SavePreset()
+    {
+        var preset = CurrentPreset(); Directory.CreateDirectory(_presetFolder);
+        string path = Path.Combine(_presetFolder, preset.Id + ".json");
+        if (File.Exists(path) && !Confirm("Ya existe una versión local de este preset. ¿Reemplazarla con la configuración actual?")) return;
+        PresetStore.Save(path, preset); RefreshPresets(); SelectedPreset = Presets.FirstOrDefault(p => p.Path == path);
+        Status = "Preset guardado: " + preset.Name;
+    }
+    private void ExportPreset()
+    {
+        var preset = CurrentPreset();
+        var dialog = new SaveFileDialog { Title = "Exportar preset", Filter = "Configuración JSON (*.json)|*.json", DefaultExt = ".json", AddExtension = true, OverwritePrompt = true, FileName = SafeFileName(preset.Name) + ".json" };
+        if (dialog.ShowDialog() != true) return;
+        PresetStore.Save(dialog.FileName, preset); Status = "Configuración exportada: " + dialog.FileName;
+    }
+    private void ImportPreset()
+    {
+        var dialog = new OpenFileDialog { Title = "Importar preset como copia", Filter = "Configuración JSON (*.json)|*.json", CheckFileExists = true };
+        if (dialog.ShowDialog() != true) return;
+        var preset = PresetStore.Load(dialog.FileName);
+        preset.Id = Guid.NewGuid().ToString("D");
+        preset.Name = preset.Name.Length > 247 ? preset.Name.Substring(0, 247) + " (copia)" : preset.Name + " (copia)";
+        Directory.CreateDirectory(_presetFolder);
+        var path = Path.Combine(_presetFolder, preset.Id + ".json");
+        PresetStore.Save(path, preset); RefreshPresets(); SelectedPreset = Presets.FirstOrDefault(p => p.Path == path);
+        Status = "Preset importado como copia. Pulse Cargar para validarlo contra el modelo actual.";
+    }
+    private void LoadPreset(string path)
+    {
+        var preset = PresetStore.Load(path);
+        if (preset.CategoryKeys.Count == 0) throw new FormatException("El preset no contiene categorías explícitas. Selecciónelas antes de exportar.");
+        var unknown = preset.CategoryKeys.Where(k => !Categories.Any(c => c.Category.Key == k)).ToList();
+        if (unknown.Count > 0) throw new FormatException("El modelo no contiene algunas categorías del preset: " + string.Join(", ", unknown) + ". No se aplicó el preset.");
+        if ((Columns.Count > 0 || Filters.Children.Count > 0) && !Confirm("Cargar el preset reemplazará las categorías, columnas y filtros actuales. ¿Continuar?")) return;
+        _suppressCategoryEvents = true;
+        try { foreach (var category in Categories) category.IsSelected = preset.CategoryKeys.Contains(category.Category.Key); }
+        finally { _suppressCategoryEvents = false; }
+        CaptureCatalog();
+        // Filter values use their saved units; column-only units may adapt to the chosen source.
+        var definitions = FilterDefinitions(preset.Filter).Concat(preset.Columns.Select(c => c.Parameter)).GroupBy(d => d.Identity, StringComparer.Ordinal).Select(g => g.First()).ToList();
+        var filterIdentities = new HashSet<string>(FilterDefinitions(preset.Filter).Select(d => d.Identity), StringComparer.Ordinal);
+        var resolved = new Dictionary<string, ParameterChoice>(StringComparer.Ordinal);
+        var suggestions = new List<string>();
+        foreach (var definition in definitions)
+        {
+            bool requireSameUnit = filterIdentities.Contains(definition.Identity);
+            var exact = Parameters.SingleOrDefault(p => p.Definition.Identity == definition.Identity);
+            if (exact != null)
+            {
+                if (!SameDataType(exact.Definition, definition, requireSameUnit)) throw new FormatException("Cambió el tipo de dato o la unidad del filtro: " + definition.Name + ". Revise el preset.");
+                resolved.Add(definition.Identity, exact); continue;
+            }
+            bool local = IsLocal(definition.Key);
+            var matches = Parameters.Where(p => IsLocal(p.Definition.Key) && p.Definition.Name == definition.Name && SameDataType(p.Definition, definition, requireSameUnit)).ToList();
+            if (!local || matches.Count != 1) throw new FormatException("No se pudo resolver de forma inequívoca el parámetro: " + definition.Name + " [" + definition.Scope + "] (" + definition.Key + "). Revise las categorías o recree esta columna/filtro.");
+            resolved.Add(definition.Identity, matches[0]);
+            suggestions.Add(definition.Name + " [" + definition.Scope + "]\n" + definition.Key + " → " + matches[0].Definition.Key);
+        }
+        if (suggestions.Count > 0 && !Confirm("Este preset procede de otras definiciones locales. Se proponen estas correspondencias únicas por nombre, ámbito, tipo y unidad:\n\n" + string.Join("\n\n", suggestions) + "\n\n¿Aceptar estas correspondencias?"))
+        { Status = "Carga cancelada. Categorías analizadas; columnas y filtros vacíos."; return; }
+        foreach (var column in preset.Columns) AddColumn(resolved[column.Parameter.Identity], column.Header);
+        Filters = new GroupEditor(Parameters, InvalidateExportPreview);
+        PopulateGroup(Filters, preset.Filter, resolved);
+        _presetId = preset.Id; PresetName = preset.Name; Delimiter = preset.Delimiter; ClearEmptyText = preset.EmptyCellPolicy == EmptyCellPolicy.ClearText;
+        Status = "Preset cargado y validado contra el modelo: " + preset.Name;
+    }
+    private static bool IsLocal(string key) => key.StartsWith("project:", StringComparison.Ordinal) || key.StartsWith("family:", StringComparison.Ordinal);
+    private static bool SameDataType(ParameterDefinition a, ParameterDefinition b, bool requireSameUnit = true) => a.Scope == b.Scope && a.Kind == b.Kind && a.SpecId == b.SpecId && (!requireSameUnit || a.UnitId == b.UnitId);
+    private static IEnumerable<ParameterDefinition> FilterDefinitions(FilterNode node)
+    {
+        if (node.Condition != null) yield return node.Condition.Parameter;
+        foreach (var child in node.Children) foreach (var definition in FilterDefinitions(child)) yield return definition;
+    }
+    private static void PopulateGroup(GroupEditor group, FilterNode node, IReadOnlyDictionary<string, ParameterChoice> resolved)
+    {
+        group.MatchAll = node.MatchAll;
+        if (node.Condition != null)
+        {
+            var condition = group.AddCondition(); condition.Parameter = resolved[node.Condition.Parameter.Identity]; condition.Operator = node.Condition.Operator;
+            condition.Value = node.Condition.Value; condition.CaseSensitive = node.Condition.CaseSensitive; condition.NumericTolerance = node.Condition.NumericTolerance; return;
+        }
+        foreach (var child in node.Children)
+        {
+            if (child.Condition == null) PopulateGroup(group.AddGroup(), child, resolved);
+            else
+            {
+                var condition = group.AddCondition(); condition.Parameter = resolved[child.Condition.Parameter.Identity]; condition.Operator = child.Condition.Operator;
+                condition.Value = child.Condition.Value; condition.CaseSensitive = child.Condition.CaseSensitive; condition.NumericTolerance = child.Condition.NumericTolerance;
+            }
+        }
+    }
+
+    private void BrowseImport()
+    {
+        var dialog = new OpenFileDialog { Title = "Seleccionar CSV (requiere .revitcsv.json en la misma carpeta)", Filter = "Valores CSV (*.csv)|*.csv", CheckFileExists = true };
+        if (dialog.ShowDialog() == true) ImportPath = dialog.FileName;
+    }
+    private void InvalidateImport(string message)
+    {
+        _plan = null; Changes = Array.Empty<ParameterChange>(); Issues = Array.Empty<ImportIssue>();
+        _reportStatus = "Sin previsualizar"; ImportSummary = message; RefreshCommands();
+    }
+    private void PreviewImport()
+    {
+        InvalidateImport("Validando archivo y modelo…");
+        var manifest = ExchangeService.LoadManifest(ImportPath);
+        string csv = ReadCsv(ImportPath);
+        var current = _gateway.CaptureForImport(manifest);
+        var plan = ImportPlanner.Create(csv, manifest, current, ClearEmptyText ? EmptyCellPolicy.ClearText : EmptyCellPolicy.Keep, ValidateModelChanges);
+        _gateway.EnrichTypeImpact(plan);
+        _plan = plan; Changes = plan.Changes; Issues = plan.Issues;
+        _reportStatus = plan.Issues.Count > 0 ? "Bloqueado; no aplicado" : "Pendiente; no aplicado";
+        int types = plan.Changes.Count(c => c.Parameter.Scope == ParameterScope.Type);
+        ImportSummary = $"{plan.Changes.Count} cambios propuestos ({types} de tipo); {plan.UnchangedCells} celdas sin cambio; {plan.Issues.Count} errores. " +
+            (plan.Issues.Count > 0 ? "Corrija todos los errores y genere otra vista previa." : plan.Changes.Count == 0 ? "No hay cambios que aplicar." : "Revise los cambios y el alcance de los parámetros de tipo antes de aplicar.");
+        Status = plan.Issues.Count > 0 ? "La importación está bloqueada por los errores indicados." : "Vista previa de importación actualizada. El modelo todavía no se ha modificado.";
+        RefreshCommands();
+    }
+    private static string ReadCsv(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length > MaxCsvBytes) throw new FormatException("El CSV supera 64 MB. Divida la exportación mediante categorías o filtros.");
+        var bytes = new byte[(int)stream.Length]; int count = 0;
+        while (count < bytes.Length)
+        {
+            int read = stream.Read(bytes, count, bytes.Length - count);
+            if (read == 0) throw new IOException("No se pudo leer el CSV completo.");
+            count += read;
+        }
+        return new UTF8Encoding(false, true).GetString(bytes);
+    }
+    private void Apply()
+    {
+        var plan = _plan;
+        if (plan?.CanApply != true) throw new InvalidOperationException("No existe una vista previa válida con cambios aplicables.");
+        int typeChanges = plan.Changes.Count(c => c.Parameter.Scope == ParameterScope.Type);
+        int maxImpact = plan.Changes.Where(c => c.Parameter.Scope == ParameterScope.Type).Select(c => c.AffectedInstances).DefaultIfEmpty(0).Max();
+        string typeMessage = typeChanges == 0 ? "" : $"\nIncluye {typeChanges} parámetros de tipo; el tipo de mayor alcance afecta a {maxImpact} instancias. Las instancias fuera del CSV también pueden verse afectadas.";
+        string validationMessage = ValidateModelChanges ? "" : "\nLa validación desde la exportación está desactivada. Se reemplazarán los valores actuales por los propuestos en la vista previa.";
+        if (!Confirm($"Se aplicarán {plan.Changes.Count} cambios en una única transacción.{typeMessage}{validationMessage}\n\nSe comprobará que el modelo no haya cambiado desde esta vista previa. Si hay un conflicto, se revertirá la operación. ¿Aplicar?")) return;
+        try
+        {
+            int applied = _gateway.Apply(plan);
+            _reportStatus = "Aplicado";
+            ImportSummary = $"Importación completada: {applied} cambios aplicados en una transacción. Genere una nueva exportación para el siguiente ciclo.";
+            CatalogReady = false; _snapshots = null; InvalidateExportPreview();
+            Status = "El modelo cambió. Analice nuevamente las categorías antes de exportar.";
+        }
+        catch
+        {
+            _reportStatus = "Falló; revisar estado del documento";
+            ImportSummary = "La aplicación falló. Revise el error para confirmar la reversión y genere otra vista previa.";
+            throw;
+        }
+        finally { _plan = null; RefreshCommands(); }
+    }
+    private void SaveReport()
+    {
+        var dialog = CsvSaveDialog("Guardar informe de importación", "informe-importacion.csv");
+        if (dialog.ShowDialog() != true) return;
+        var rows = new List<IEnumerable<string>> { new[] { "Estado", "Fila", "Elemento", "Columna", "Ambito", "Anterior", "Nuevo", "InstanciasAfectadas", "Mensaje" } };
+        foreach (var change in Changes) rows.Add(new[] { _reportStatus, "", change.ElementId, change.Header, change.Parameter.Scope.ToString(), change.OldValue, change.NewValue, change.AffectedInstances.ToString(CultureInfo.InvariantCulture), "" });
+        foreach (var issue in Issues) rows.Add(new[] { "Error; no aplicado", issue.Row.ToString(CultureInfo.InvariantCulture), issue.ElementId, issue.Column, "", "", "", "", issue.Message });
+        if (Changes.Count == 0 && Issues.Count == 0) rows.Add(new[] { _reportStatus, "", "", "", "", "", "", "", ImportSummary });
+        File.WriteAllText(dialog.FileName, CsvCodec.Write(rows, ','), new UTF8Encoding(true));
+        Status = "Informe guardado: " + dialog.FileName;
+    }
+    private static SaveFileDialog CsvSaveDialog(string title, string name) => new() { Title = title, FileName = name, Filter = "Archivo CSV UTF-8 (*.csv)|*.csv", DefaultExt = ".csv", AddExtension = true, OverwritePrompt = true };
+    private static string SafeFileName(string value)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var name = new string(value.Trim().Select(c => invalid.Contains(c) ? '_' : c).ToArray()).TrimEnd('.', ' ');
+        return string.IsNullOrWhiteSpace(name) ? "parametros" : name;
+    }
+    private static bool Confirm(string message) => MessageBox.Show(message, "Revit CSV Bridge", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+    private void TryRun(Action action)
+    {
+        try { action(); }
+        catch (Exception ex)
+        {
+            string log = Log(ex);
+            Status = "No se pudo completar la operación: " + ex.Message;
+            MessageBox.Show(Status + (log.Length == 0 ? "" : "\n\nRegistro: " + log), "Revit CSV Bridge", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally { RefreshCommands(); }
+    }
+    private static string Log(Exception exception)
+    {
+        try
+        {
+            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RevitCsvBridge", "Logs");
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "errors-" + DateTime.UtcNow.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".log");
+            File.AppendAllText(path, DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture) + Environment.NewLine + exception + Environment.NewLine + Environment.NewLine, new UTF8Encoding(false));
+            return path;
+        }
+        catch { return ""; }
+    }
+}

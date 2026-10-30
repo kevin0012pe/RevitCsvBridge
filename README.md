@@ -1,0 +1,113 @@
+# Revit CSV Bridge — primera versión
+
+Complemento para **Revit 2023**, generado con **Nice3point.Revit.Templates 6.3.2**. Exporta parámetros a CSV UTF-8, permite revisar cambios antes de importarlos y guarda configuraciones reutilizables en JSON. No utiliza Excel, Office ni automatización de hojas de cálculo.
+
+## Uso
+
+1. Abra un proyecto RVT guardado y editable. En la cinta, abra **Revit CSV → Intercambio de datos → Parámetros CSV**.
+2. En **Exportar → Origen de datos**, marque el modelo activo, uno o varios vínculos, o ambos. El modelo activo está marcado inicialmente. **Todos**, **Ninguno** y **Actualizar** permiten gestionar la selección; los vínculos descargados aparecen deshabilitados. Seleccione categorías y pulse **Analizar parámetros**. Cambiar los orígenes invalida el análisis; volver a analizar reinicia columnas y filtros después de avisar.
+3. Busque parámetros, marque los que necesita y pulse **Agregar seleccionados a columnas**. Edite los encabezados y use Subir/Bajar para ordenarlos. Cada parámetro indica su alcance Instancia/Tipo. Las unidades aparecen en el nombre cuando corresponden.
+4. Añada condiciones y grupos. Un grupo marcado exige todas sus condiciones (**Y**); desmarcado exige cualquiera (**O**). Se admiten grupos anidados. El grupo principal vacío equivale a no aplicar filtros adicionales. Un grupo anidado vacío es un error.
+5. Revise **Vista previa**, que identifica el archivo de origen de cada fila, y exporte. Se crea un par `datos.csv` y `datos.revitcsv.json` por RVT. Si selecciona varios, elija carpeta y nombre base: se añadirán un número y el título del modelo a cada nombre. Mantenga cada CSV junto a su JSON, con el mismo nombre base. Todos los datos se validan antes de guardar; si falla la escritura de un lote, el mensaje indica cuántos pares se guardaron.
+6. Edite **solo el CSV** con un editor de texto que preserve UTF-8. Use punto decimal, sin separadores de miles, y `true`/`false` para sí/no. La herramienta escapa comas, comillas y saltos de línea. Puede ordenar filas/columnas y omitir filas o columnas de parámetros.
+7. Abra como modelo activo el RVT del que procede el CSV. En **Importar**, seleccione el CSV y elija si desea **Validar cambios desde la exportación** (activado por defecto). Pulse **Actualizar vista previa** y revise valores actuales/propuestos, alcance de tipo y errores. Cambiar el interruptor invalida la vista previa anterior. **Aplicar cambios** requiere una vista previa sin errores y una confirmación. Para modificar un vínculo, abra su RVT de origen; no se escribe dentro de un vínculo desde el anfitrión.
+8. Guarde el informe cuando necesite conservar el resultado. Revit permite deshacer la importación como una sola operación.
+
+Las columnas `__UniqueId`, `__ModelKey` y `__ExportId` son obligatorias y no se editan. Las columnas elegidas se vinculan a parámetros por el encabezado registrado en el JSON y su identidad técnica; no se busca ciegamente el primer parámetro con el mismo nombre. Los encabezados elegidos pueden configurarse antes de exportar; renombrarlos después en el CSV requiere una nueva exportación.
+
+## Presets
+
+La selección de archivos de origen pertenece a la ventana actual y no se guarda en el preset. Seleccione los orígenes antes de cargar un preset. Las categorías y los parámetros disponibles se obtienen de esos archivos.
+
+Un preset conserva categorías, filtros y grupos Y/O, columnas ordenadas, identidades de parámetros, unidades, separador y política de celdas vacías. **Guardar preset** lo almacena localmente. **Exportar preset** crea un JSON compartible. **Importar preset** crea una copia local y nunca sobrescribe otro preset por coincidencia de nombre. **Nuevo** crea una configuración vacía conservando las categorías actuales. Para duplicar una configuración, expórtela e impórtela como copia.
+
+Los presets se guardan en `%LOCALAPPDATA%\RevitCsvBridge\Presets`. El formato actual es versión 1. Se rechazan versiones futuras desconocidas y archivos malformados. Los parámetros compartidos se identifican por GUID; los incorporados por identificador de API. Los parámetros locales de proyecto/familia pueden necesitar una correspondencia al cambiar de modelo. Solo se propone una correspondencia única por nombre, ámbito, tipo de dato y unidad, y se solicita revisión antes de aceptarla. No se crean parámetros automáticamente.
+
+## Comportamiento de importación
+
+- Por defecto, una celda vacía conserva el valor. La opción **Vacíos: borrar texto editable** permite vaciar texto; no convierte vacíos en cero ni borra parámetros numéricos.
+- Un parámetro inexistente es diferente de uno vacío. No satisface automáticamente un filtro «Distinto de».
+- La misma identidad de tipo solo se escribe una vez. Dos filas con valores contradictorios, incluso una fila conservada frente a otra editada, bloquean toda la operación. Si solo desea modificar un tipo una vez, puede conservar una sola de sus filas en el CSV, revisando el impacto sobre las demás instancias.
+- El interruptor **Validar cambios desde la exportación** empieza activado cada vez que se abre la ventana. Activado, compara los valores originales con los actuales y bloquea si cambiaron. Desactivado, los valores del CSV para parámetros editables pueden reemplazar los valores actuales, incluso si coinciden con la exportación antigua. La columna **Actual** muestra el valor de Revit en el momento de generar la vista previa. Si el valor propuesto ya coincide con el actual, no se escribe. Un vacío con la opción de borrar desmarcada conserva el valor actual.
+- El interruptor solo afecta a la comparación con los valores antiguos. Siempre se validan el modelo, los identificadores de exportación, la definición del parámetro, su tipo/propietario y si admite escritura. Las columnas de solo lectura sin editar se conservan. Los cambios posteriores a la vista previa también bloquean la aplicación; vuelva a generar y revisar la vista previa.
+- Los números se intercambian en la unidad registrada por columna, con precisión de ida y vuelta. Cambiar las unidades de presentación del proyecto después de exportar no cambia la unidad del archivo.
+- La tolerancia de filtros numéricos es absoluta y está expresada en la unidad indicada. Su valor inicial es `1e-9`; puede elegir `0` para igualdad exacta. Esta tolerancia es independiente del interruptor de validación de importación.
+- Se valida antes de escribir, tras regenerar y tras confirmar la transacción. Un grupo de transacción permite revertir si un actualizador altera el resultado. Los errores y las advertencias nuevas de Revit cancelan toda la importación con su descripción; no se descartan silenciosamente.
+
+## Alcance y límites de esta versión
+
+- Exporta el modelo activo y los vínculos RVT directos seleccionados. Las colocaciones repetidas de un mismo modelo no duplican sus elementos. Los vínculos anidados, descargados y los documentos de familia no se recorren. Exporta instancias y sus parámetros de tipo; no incluye tipos sin instancias ni transforma coordenadas por colocación.
+- Los modelos se exportan por separado, conservando sus identidades y unidades. La importación permanece limitada al RVT de origen abierto como modelo activo. No se modifican, guardan ni cierran documentos vinculados.
+- Un parámetro ausente en una fuente deja una columna vacía; no se buscan equivalencias por nombre entre modelos. Cuando un mismo nombre identifica parámetros diferentes, la lista los distingue por origen. Si las unidades de un filtro no coinciden entre fuentes, se solicita exportarlas con filtros propios o unificar las unidades. Cada JSON registra las unidades de las columnas de su modelo.
+- Al seleccionar varios modelos se ofrecen las categorías integradas de Revit, cuyas identidades son comunes entre archivos. Para categorías locales o de importaciones, seleccione un solo modelo. Si las unidades de una columna varían entre fuentes, la vista previa muestra **Unidades del archivo** junto al origen.
+- Texto, números, enteros de parámetros de proyecto/familia/compartidos y sí/no admiten importación si Revit permite escribirlos. Identificadores, referencias `ElementId`, parámetros de solo lectura y enteros incorporados que pueden representar enumeraciones son de exportación únicamente.
+- Solo importa CSV producidos por la herramienta con su JSON acompañante. No incluye asignación manual de CSV externos ni edición de metadatos.
+- Los archivos sin guardar no se admiten. La procedencia usa la información del proyecto y su ubicación guardada/central o identidad cloud. Mover o usar Guardar como requiere reexportar. Una copia del mismo modelo sustituida en la misma ubicación no siempre puede distinguirse de su original.
+- No guarda ni sincroniza automáticamente el RVT. Restricciones de fórmulas, grupos, propiedad y colaboración se validan por Revit y pueden impedir una escritura.
+- El procesamiento de modelo es síncrono en el hilo de Revit. Acote categorías en modelos grandes. Límites: 100 000 filas, 256 columnas elegidas, 2 millones de celdas CSV, 64 MiB de CSV, 128 MiB de metadatos, 4 MiB por preset y 8 niveles/256 nodos de filtros.
+- **Compilada y comprobada con pruebas automatizadas; pendiente prueba funcional dentro de Revit con un modelo real.** Use una copia para la primera comprobación.
+
+## Compilar y probar
+
+Requiere SDK .NET 10 para desarrollo, referencias .NET Framework 4.8 y Revit 2023 instalado. Visual Studio 2026 puede abrir `src/RevitCsvBridge/RevitCsvBridge.csproj` y seleccionar `Debug.R23` o `Release.R23`.
+
+```powershell
+dotnet build src/RevitCsvBridge/RevitCsvBridge.csproj -c Release.R23 -p:DeployAddin=false
+dotnet run --project tests/RevitCsvBridge.Core.Tests/RevitCsvBridge.Core.Tests.csproj -c Release -f net48
+dotnet run --project tools/UiSmoke/UiSmoke.csproj -c Release -- artifacts/ui-check
+# Compilar, comprobar y crear un paquete versionado:
+& .\scripts\BuildPackage.ps1 -Version 0.1.0-preview.7 -MsiVersion 0.1.7
+```
+
+La compilación utiliza directamente las DLL de la instalación indicada en `RevitInstallPath` (por defecto `C:\Program Files\Autodesk\Revit 2023`). Las DLL de Autodesk no se distribuyen. La compilación no despliega por defecto. Las dependencias están fijadas en el proyecto y el archivo de bloqueo NuGet.
+
+La prueba de interfaz enlaza los mismos ViewModels y XAML, usa un modelo simulado y no llama a la API de Revit. Sus imágenes son ejemplos de interfaz con datos ficticios.
+
+El empaquetado también compila el generador de MSI de `installer`, basado en WixSharp y en el instalador de **Nice3point Revit AddIn Solution 6.3.2**. Las dependencias del generador tienen su propio `packages.lock.json`. No se necesita instalar WiX globalmente. El equipo que genera el MSI necesita el SDK .NET 10; el destinatario recibe un MSI con interfaz nativa y no necesita el SDK ni PowerShell.
+
+`Version` identifica la entrega y la carpeta de DLL. `MsiVersion` es la versión numérica de Windows Installer: tres partes, hasta `255.255.65535`. Para las versiones preview se exige indicarla explícitamente. Aumente siempre `MsiVersion` en cada entrega, también al pasar de preview a estable; Windows Installer no compara el sufijo `preview`. Por ejemplo, después de `0.1.7` use `0.1.8` o una versión superior. Mantenga el mismo UpgradeCode del proyecto instalador para que las siguientes entregas actualicen el producto.
+
+Para generar únicamente el MSI de un paquete ya preparado:
+
+```powershell
+& .\scripts\BuildMsi.ps1 -PackageRoot .\artifacts\packages\RevitCsvBridge-0.1.0-preview.7 -MsiVersion 0.1.7
+```
+
+Los archivos se guardan en `artifacts/installers`, con un inventario JSON que registra versión, alcance y SHA-256. Las entregas existentes no se sobrescriben. `BuildMsi.ps1` valida las tablas del MSI, extrae su cabina sin instalarlo y compara las huellas de todas las DLL embebidas y la ruta del manifiesto. El resultado queda en `<archivo>.msi.validation.json`; los archivos de inspección permanecen en `artifacts/msi-verification`.
+
+## Instalación y estructura
+
+### MSI para el usuario actual
+
+La entrega incluye `artifacts/installers/RevitCsvBridge-0.1.0-preview.7-SingleUser.msi`. Guarde su trabajo y cierre Revit; después abra el MSI con doble clic desde su sesión normal de Windows. Instala solo para ese usuario, con privilegios limitados, en `%APPDATA%\Autodesk\Revit\Addins\2023`. Las DLL se guardan en `RevitCsvBridge\<Version>` y el manifiesto raíz apunta a esa carpeta mediante una ruta relativa.
+
+El MSI registra el producto en **Aplicaciones instaladas** de Windows. Una entrega con `MsiVersion` superior actualiza la anterior; una inferior se rechaza. Para reparar o desinstalar, use esa misma entrada de Windows y cierre Revit antes, ya que sus DLL pueden seguir cargadas. El instalador desactiva el cierre automático de aplicaciones y el reinicio automático del equipo. Las actualizaciones y la desinstalación conservan los presets, los registros y los CSV/JSON del usuario.
+
+La instalación por usuario evita solicitar elevación por diseño. Una política corporativa puede bloquear instalaciones MSI por usuario. No se instalan prerrequisitos del sistema desde el MSI; Revit 2023 debe estar instalado previamente.
+
+Si ya usó `Install.ps1`, el MSI toma a su cargo el manifiesto de esta herramienta. Las carpetas de versiones instaladas manualmente se conservan porque no pertenecen al MSI. Después de adoptar el MSI, actualice por MSI para mantener coherentes la reparación y la desinstalación.
+
+### Paquete ZIP e instalación manual
+
+El instalador PowerShell sigue disponible. Puede copiar una versión nueva a una carpeta independiente mientras Revit está abierto; las sesiones abiertas siguen usando la versión que cargaron. Para utilizar las funciones nuevas, guarde su trabajo y cierre y vuelva a abrir las sesiones de Revit. Este comportamiento del script no garantiza que un MSI pueda retirar DLL antiguas mientras estén cargadas.
+
+El paquete en `artifacts/packages/RevitCsvBridge-0.1.0-preview.7` incluye `Install.ps1`; también se genera un ZIP junto a esa carpeta. Ejecute el instalador en PowerShell; instala solo para el usuario actual. Si Revit ya está abierto, reinícielo después de guardar su trabajo para cargar el complemento. La instalación verifica las huellas SHA-256 de los archivos del paquete y de sus copias instaladas, conserva un respaldo de un manifiesto anterior de esta misma herramienta y usa una carpeta distinta por versión dentro de `%APPDATA%\Autodesk\Revit\Addins\2023\RevitCsvBridge`. El manifiesto registra una ruta relativa a esa carpeta.
+
+```powershell
+& .\artifacts\packages\RevitCsvBridge-0.1.0-preview.7\Install.ps1
+```
+
+- `src/RevitCsvBridge.Core`: contratos, filtros, CSV, presets y planificación sin API de Revit.
+- `src/RevitCsvBridge/Services`: lectura y escritura estrictas en Revit 2023.
+- `src/RevitCsvBridge/ViewModels` y `Views`: interfaz WPF/MVVM modal.
+- `tests`: pruebas de regresión del núcleo en .NET 10 y .NET Framework 4.8.
+- `tools/UiSmoke`: comprobación de interfaz y generación de imágenes de prueba.
+- `installer`: generador del MSI por usuario; no forma parte de la DLL cargada en Revit.
+- `scripts/BuildMsi.ps1` y `scripts/Test-Msi.ps1`: creación y comprobación del instalador.
+- `TESTING.md`: estado real de las comprobaciones y pasos pendientes dentro de Revit.
+
+Los errores se registran localmente en `%LOCALAPPDATA%\RevitCsvBridge\Logs`. Los archivos `startup-AAAAMMDD.log` registran el inicio de la aplicación y los fallos al abrir la herramienta, incluso antes de crear su interfaz. Un fallo anterior a cargar la DLL solo aparece en los diarios de Revit. No se envían datos del modelo a servicios externos.
+
+La cinta usa directamente la API de Revit. No se carga `Nice3point.Revit.Extensions`, para evitar el conflicto de sus versiones con el RevitLookup antiguo instalado en esta PC. Se conservan la plantilla, el SDK y Toolkit de Nice3point.
+
+Para desactivar el complemento, cierre Revit y cambie la extensión de `%APPDATA%\Autodesk\Revit\Addins\2023\RevitCsvBridge.addin` a `.addin.disabled`. Esto conserva las configuraciones y los archivos exportados.
