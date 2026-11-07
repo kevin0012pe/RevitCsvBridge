@@ -1,6 +1,8 @@
 param(
     [string]$Version = '0.1.0-preview.7',
-    [string]$MsiVersion
+    [string]$MsiVersion,
+    [ValidateSet(2023, 2025, 2027)][int]$RevitVersion = 2023,
+    [string]$RevitInstallPath
 )
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') { throw 'Versión no válida.' }
@@ -18,29 +20,45 @@ if ($numericVersion.Major -gt 255 -or $numericVersion.Minor -gt 255 -or $numeric
     throw 'MsiVersion excede los limites de Windows Installer (255.255.65535).'
 }
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$packageRoot = Join-Path $projectRoot ('artifacts\packages\RevitCsvBridge-' + $Version)
+$revitSuffix = if ($RevitVersion -eq 2023) { '' } else { '-Revit' + $RevitVersion }
+$configuration = 'Release.R' + ($RevitVersion - 2000)
+$testFramework = switch ($RevitVersion) { 2023 { 'net48' } 2025 { 'net8.0' } 2027 { 'net10.0' } }
+$lockFileName = if ($RevitVersion -eq 2023) { 'packages.lock.json' } else { 'packages.R' + ($RevitVersion - 2000) + '.lock.json' }
+$lockFramework = switch ($RevitVersion) { 2023 { '.NETFramework,Version=v4.8' } 2025 { 'net8.0-windows7.0' } 2027 { 'net10.0-windows7.0' } }
+$packageRoot = Join-Path $projectRoot ('artifacts\packages\RevitCsvBridge-' + $Version + $revitSuffix)
 $zipPath = $packageRoot + '.zip'
-$msiPath = Join-Path $projectRoot ('artifacts\installers\RevitCsvBridge-' + $Version + '-SingleUser.msi')
+$msiPath = Join-Path $projectRoot ('artifacts\installers\RevitCsvBridge-' + $Version + $revitSuffix + '-SingleUser.msi')
 if ((Test-Path -LiteralPath $packageRoot) -or (Test-Path -LiteralPath $zipPath) -or (Test-Path -LiteralPath $msiPath)) {
     throw 'Ya existe ese paquete. Use otra versión; no se sobrescriben entregas anteriores.'
 }
 $addinProject = Join-Path $projectRoot 'src\RevitCsvBridge\RevitCsvBridge.csproj'
+$revitBuildArguments = @()
+if ($RevitInstallPath) { $revitBuildArguments += '-p:RevitInstallPath=' + $RevitInstallPath }
+# Restore the selected framework before cleaning when switching between Revit versions.
+& dotnet restore $addinProject ('-p:Configuration=' + $configuration) -p:DeployAddin=false -p:RestoreLockedMode=true ('-p:Version=' + $Version) @revitBuildArguments --nologo
+if ($LASTEXITCODE -ne 0) { throw 'Falló la restauración de dependencias para la versión de Revit seleccionada.' }
 # Remove stale copy-local dependencies before collecting a new release payload.
-& dotnet clean $addinProject -c Release.R23 -p:DeployAddin=false --nologo
+& dotnet clean $addinProject -c $configuration -p:DeployAddin=false @revitBuildArguments --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Falló la limpieza de la compilación anterior.' }
-& dotnet build $addinProject -c Release.R23 -p:DeployAddin=false -p:RestoreLockedMode=true ('-p:Version=' + $Version) --nologo
+& dotnet build $addinProject -c $configuration --no-restore -p:DeployAddin=false -p:RestoreLockedMode=true ('-p:Version=' + $Version) @revitBuildArguments --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación.' }
-& dotnet run --project (Join-Path $projectRoot 'tests\RevitCsvBridge.Core.Tests\RevitCsvBridge.Core.Tests.csproj') -c Release -f net48 --nologo
+& dotnet run --project (Join-Path $projectRoot 'tests\RevitCsvBridge.Core.Tests\RevitCsvBridge.Core.Tests.csproj') -c Release -f $testFramework --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas del núcleo.' }
-& dotnet run --project (Join-Path $projectRoot 'tools\UiSmoke\UiSmoke.csproj') -c Release -- (Join-Path $projectRoot 'artifacts\ui-check')
+& dotnet run --project (Join-Path $projectRoot 'tools\UiSmoke\UiSmoke.csproj') -c Release ('-p:RevitVersion=' + $RevitVersion) -- (Join-Path $projectRoot ('artifacts\ui-check\Revit' + $RevitVersion))
 if ($LASTEXITCODE -ne 0) { throw 'Falló la comprobación de interfaz.' }
 
+$outputPath = Join-Path $projectRoot ('src\RevitCsvBridge\bin\' + $configuration)
+$payloadFiles = @(Get-ChildItem -LiteralPath $outputPath -Filter '*.dll' -File)
+if ($RevitVersion -ge 2025) {
+    $depsPath = Join-Path $outputPath 'RevitCsvBridge.deps.json'
+    if (-not [IO.File]::Exists($depsPath)) { throw 'Falta RevitCsvBridge.deps.json para resolver las dependencias de .NET.' }
+    $payloadFiles += Get-Item -LiteralPath $depsPath
+}
 $payloadPath = Join-Path $packageRoot 'payload'
 $licensePath = Join-Path $packageRoot 'licenses'
 New-Item -ItemType Directory -Path $payloadPath -Force | Out-Null
 New-Item -ItemType Directory -Path $licensePath -Force | Out-Null
-$outputPath = Join-Path $projectRoot 'src\RevitCsvBridge\bin\Release.R23'
-foreach ($file in Get-ChildItem -LiteralPath $outputPath -Filter '*.dll' -File) {
+foreach ($file in $payloadFiles) {
     if ($file.Name -match '^RevitAPI(UI)?\.dll$') { throw 'No se permite distribuir DLL de Autodesk.' }
     if ($file.Name -eq 'Nice3point.Revit.Extensions.dll') { throw 'No se permite distribuir la dependencia retirada que entra en conflicto con RevitLookup.' }
     Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $payloadPath $file.Name)
@@ -50,12 +68,14 @@ foreach ($name in @('README.md', 'TESTING.md', 'LICENSE-TEMPLATE.md')) {
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install.ps1') -Destination (Join-Path $packageRoot 'Install.ps1')
 Copy-Item -LiteralPath (Join-Path $projectRoot 'src\RevitCsvBridge\RevitCsvBridge.addin') -Destination (Join-Path $packageRoot 'RevitCsvBridge.addin')
-Copy-Item -LiteralPath (Join-Path $projectRoot 'src\RevitCsvBridge\packages.lock.json') -Destination (Join-Path $packageRoot 'packages.lock.json')
+Copy-Item -LiteralPath (Join-Path $projectRoot ('src\RevitCsvBridge\' + $lockFileName)) -Destination (Join-Path $packageRoot 'packages.lock.json')
 
 $dependencyLock = Get-Content -LiteralPath (Join-Path $packageRoot 'packages.lock.json') -Raw | ConvertFrom-Json
 $packageCache = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE '.nuget\packages' }
 $notices = @('# Dependencias de terceros', '', 'Se incluyen los avisos disponibles en los paquetes NuGet y sus metadatos de licencia. Las DLL de Autodesk se resuelven desde la instalación de Revit y no se redistribuyen.', '')
-foreach ($dependency in $dependencyLock.dependencies.'.NETFramework,Version=v4.8'.PSObject.Properties) {
+$frameworkDependencies = $dependencyLock.dependencies.PSObject.Properties[$lockFramework]
+if ($null -eq $frameworkDependencies) { throw ('El archivo de bloqueo no contiene el framework esperado: ' + $lockFramework) }
+foreach ($dependency in $frameworkDependencies.Value.PSObject.Properties) {
     if ($dependency.Value.type -eq 'Project') { continue }
     $dependencyPath = Join-Path $packageCache ($dependency.Name.ToLowerInvariant() + '\' + $dependency.Value.resolved)
     $dependencyLicensePath = Join-Path $licensePath ($dependency.Name + '-' + $dependency.Value.resolved)
@@ -69,7 +89,7 @@ $notices | Set-Content -LiteralPath (Join-Path $packageRoot 'THIRD-PARTY-NOTICES
 $inventory = @(Get-ChildItem -LiteralPath $payloadPath -File | Sort-Object Name | ForEach-Object {
     [ordered]@{ name = $_.Name; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
 })
-[ordered]@{ name = 'RevitCsvBridge'; version = $Version; revit = 2023; files = $inventory } |
+[ordered]@{ name = 'RevitCsvBridge'; version = $Version; revit = $RevitVersion; files = $inventory } |
     ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $packageRoot 'package.json') -Encoding UTF8
 & (Join-Path $PSScriptRoot 'BuildMsi.ps1') -PackageRoot $packageRoot -MsiVersion $MsiVersion
 Compress-Archive -LiteralPath $packageRoot -DestinationPath $zipPath -CompressionLevel Optimal

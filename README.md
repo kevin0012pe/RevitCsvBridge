@@ -1,6 +1,6 @@
 # Revit CSV Bridge — primera versión
 
-Complemento para **Revit 2023**, generado con **Nice3point.Revit.Templates 6.3.2**. Exporta parámetros a CSV UTF-8, permite revisar cambios antes de importarlos y guarda configuraciones reutilizables en JSON. No utiliza Excel, Office ni automatización de hojas de cálculo.
+Complemento con configuraciones para **Revit 2023, 2025 y 2027**, generado con **Nice3point.Revit.Templates 6.3.2**. Exporta parámetros a CSV UTF-8, permite revisar cambios antes de importarlos y guarda configuraciones reutilizables en JSON. No utiliza Excel, Office ni automatización de hojas de cálculo.
 
 ## Uso
 
@@ -45,27 +45,44 @@ Los presets se guardan en `%LOCALAPPDATA%\RevitCsvBridge\Presets`. El formato ac
 - Los archivos sin guardar no se admiten. La procedencia usa la información del proyecto y su ubicación guardada/central o identidad cloud. Mover o usar Guardar como requiere reexportar. Una copia del mismo modelo sustituida en la misma ubicación no siempre puede distinguirse de su original.
 - No guarda ni sincroniza automáticamente el RVT. Restricciones de fórmulas, grupos, propiedad y colaboración se validan por Revit y pueden impedir una escritura.
 - El procesamiento de modelo es síncrono en el hilo de Revit. Acote categorías en modelos grandes. Límites: 100 000 filas, 256 columnas elegidas, 2 millones de celdas CSV, 64 MiB de CSV, 128 MiB de metadatos, 4 MiB por preset y 8 niveles/256 nodos de filtros.
-- **Compilada y comprobada con pruebas automatizadas; pendiente prueba funcional dentro de Revit con un modelo real.** Use una copia para la primera comprobación.
+- **La prueba funcional dentro de Revit con un modelo real está pendiente.** El empaquetado ejecuta las pruebas automatizadas del núcleo y de interfaz para la plataforma de destino. El informe `.msi.validation.json` junto al instalador registra la verificación de su contenido. Use una copia del modelo para las pruebas de integración.
 
 ## Compilar y probar
 
-Requiere SDK .NET 10 para desarrollo, referencias .NET Framework 4.8 y Revit 2023 instalado. Visual Studio 2026 puede abrir `src/RevitCsvBridge/RevitCsvBridge.csproj` y seleccionar `Debug.R23` o `Release.R23`.
+Requiere SDK .NET 10 para desarrollo y las DLL de la API de cada Revit de destino. Visual Studio 2026 puede abrir `src/RevitCsvBridge/RevitCsvBridge.csproj` y seleccionar la configuración correspondiente.
+
+| Revit | Configuraciones | Plataforma de destino | Dependencias fijadas |
+| --- | --- | --- | --- |
+| 2023 | `Debug.R23` / `Release.R23` | .NET Framework 4.8 | `packages.lock.json` |
+| 2025 | `Debug.R25` / `Release.R25` | .NET 8 Windows | `packages.R25.lock.json` |
+| 2027.0.1 o posterior | `Debug.R27` / `Release.R27` | .NET 10 Windows | `packages.R27.lock.json` |
+
+Cada DLL queda vinculada a la versión de la API usada al compilarla. Use las referencias de la edición más antigua que quiera admitir. R25 se dirige a .NET 8 y utiliza Toolkit 2025.0.1, que referencia la API 25.0.0.0. Las referencias de 2025.0 permiten cubrir las actualizaciones posteriores, pendiente de validación en Revit. R27 utiliza Toolkit 2027.0.0, cuya API mínima es 27.0.10.0, correspondiente a **Revit 2027.0.1**.
+
+Para R25, utilice las referencias de Revit 2025.0–2025.4 basadas en .NET 8. Revit 2025.5 ejecuta .NET 10 y requiere una prueba funcional adicional de la misma DLL. Si el equipo de desarrollo solo tiene 2025.5, indique una carpeta con las referencias de la API 2025 anteriores mediante `-p:RevitInstallPath="C:\ruta\API2025"`. Para empaquetar con esas referencias, `BuildPackage.ps1` acepta `-RevitInstallPath "C:\ruta\API2025"`.
+
+Los siguientes comandos son instrucciones para la futura compilación y comprobación.
 
 ```powershell
-dotnet build src/RevitCsvBridge/RevitCsvBridge.csproj -c Release.R23 -p:DeployAddin=false
+dotnet build src/RevitCsvBridge/RevitCsvBridge.csproj -c Release.R23 -p:DeployAddin=false -p:RestoreLockedMode=true
+dotnet build src/RevitCsvBridge/RevitCsvBridge.csproj -c Release.R25 -p:DeployAddin=false -p:RestoreLockedMode=true
+dotnet build src/RevitCsvBridge/RevitCsvBridge.csproj -c Release.R27 -p:DeployAddin=false -p:RestoreLockedMode=true
 dotnet run --project tests/RevitCsvBridge.Core.Tests/RevitCsvBridge.Core.Tests.csproj -c Release -f net48
+dotnet run --project tests/RevitCsvBridge.Core.Tests/RevitCsvBridge.Core.Tests.csproj -c Release -f net8.0
+dotnet run --project tests/RevitCsvBridge.Core.Tests/RevitCsvBridge.Core.Tests.csproj -c Release -f net10.0
 dotnet run --project tools/UiSmoke/UiSmoke.csproj -c Release -- artifacts/ui-check
 # Compilar, comprobar y crear un paquete versionado:
-& .\scripts\BuildPackage.ps1 -Version 0.1.0-preview.7 -MsiVersion 0.1.7
+& .\scripts\BuildPackage.ps1 -Version 0.1.0-preview.8 -MsiVersion 0.1.8 -RevitVersion 2025
+& .\scripts\BuildPackage.ps1 -Version 0.1.0-preview.8 -MsiVersion 0.1.8 -RevitVersion 2027
 ```
 
-La compilación utiliza directamente las DLL de la instalación indicada en `RevitInstallPath` (por defecto `C:\Program Files\Autodesk\Revit 2023`). Las DLL de Autodesk no se distribuyen. La compilación no despliega por defecto. Las dependencias están fijadas en el proyecto y el archivo de bloqueo NuGet.
+La compilación utiliza directamente las DLL de la instalación indicada en `RevitInstallPath` (por defecto `C:\Program Files\Autodesk\Revit <año>` según la configuración). Las DLL de Autodesk no se distribuyen. La compilación no despliega por defecto. Las dependencias están fijadas en el proyecto y el archivo de bloqueo NuGet.
 
-La prueba de interfaz enlaza los mismos ViewModels y XAML, usa un modelo simulado y no llama a la API de Revit. Sus imágenes son ejemplos de interfaz con datos ficticios.
+La prueba de interfaz enlaza los mismos ViewModels y XAML, usa un modelo simulado y no llama a la API de Revit. El parámetro `-p:RevitVersion=2025` o `2027` selecciona su plataforma .NET, y el valor predeterminado es 2023. Sus imágenes son ejemplos de interfaz con datos ficticios.
 
 El empaquetado también compila el generador de MSI de `installer`, basado en WixSharp y en el instalador de **Nice3point Revit AddIn Solution 6.3.2**. Las dependencias del generador tienen su propio `packages.lock.json`. No se necesita instalar WiX globalmente. El equipo que genera el MSI necesita el SDK .NET 10; el destinatario recibe un MSI con interfaz nativa y no necesita el SDK ni PowerShell.
 
-`Version` identifica la entrega y la carpeta de DLL. `MsiVersion` es la versión numérica de Windows Installer: tres partes, hasta `255.255.65535`. Para las versiones preview se exige indicarla explícitamente. Aumente siempre `MsiVersion` en cada entrega, también al pasar de preview a estable; Windows Installer no compara el sufijo `preview`. Por ejemplo, después de `0.1.7` use `0.1.8` o una versión superior. Mantenga el mismo UpgradeCode del proyecto instalador para que las siguientes entregas actualicen el producto.
+`Version` identifica la entrega y la carpeta de DLL. `MsiVersion` es la versión numérica de Windows Installer: tres partes, hasta `255.255.65535`. Para las versiones preview se exige indicarla explícitamente. Aumente siempre `MsiVersion` en cada entrega, también al pasar de preview a estable; Windows Installer no compara el sufijo `preview`. Por ejemplo, después de `0.1.7` use `0.1.8` o una versión superior. Cada año de Revit tiene un UpgradeCode estable e independiente, de modo que las entregas actualizan únicamente ese destino.
 
 Para generar únicamente el MSI de un paquete ya preparado:
 
@@ -77,13 +94,17 @@ Los archivos se guardan en `artifacts/installers`, con un inventario JSON que re
 
 ## Instalación y estructura
 
+La entrega `0.1.0-preview.8` está generada para Revit 2025 y 2027.0.1 o posterior. Los MSI están en `artifacts/installers/RevitCsvBridge-0.1.0-preview.8-Revit<año>-SingleUser.msi`. Cada ZIP en `artifacts/packages/RevitCsvBridge-0.1.0-preview.8-Revit<año>.zip` incluye la DLL principal y sus dependencias en `payload`. El estado de las comprobaciones está en `TESTING.md`.
+
+Los scripts admiten 2023, 2025 y 2027. `BuildPackage.ps1 -RevitVersion <año>` genera un paquete para cada año, con 2023 como valor predeterminado. Los nombres para 2025 y 2027 incluyen `-Revit2025` o `-Revit2027` antes de `.zip` o `-SingleUser.msi`. El MSI y `Install.ps1` toman el año de `package.json` y registran el complemento en `%APPDATA%\Autodesk\Revit\Addins\<año>`. Las entregas modernas incluyen `RevitCsvBridge.deps.json` junto a las DLL.
+
 ### MSI para el usuario actual
 
-La entrega incluye `artifacts/installers/RevitCsvBridge-0.1.0-preview.7-SingleUser.msi`. Guarde su trabajo y cierre Revit; después abra el MSI con doble clic desde su sesión normal de Windows. Instala solo para ese usuario, con privilegios limitados, en `%APPDATA%\Autodesk\Revit\Addins\2023`. Las DLL se guardan en `RevitCsvBridge\<Version>` y el manifiesto raíz apunta a esa carpeta mediante una ruta relativa.
+La entrega ya generada para 2023 incluye `artifacts/installers/RevitCsvBridge-0.1.0-preview.7-SingleUser.msi`. Guarde su trabajo y cierre Revit; después abra el MSI con doble clic desde su sesión normal de Windows. Instala solo para ese usuario, con privilegios limitados, en `%APPDATA%\Autodesk\Revit\Addins\2023`. Las DLL se guardan en `RevitCsvBridge\<Version>` y el manifiesto raíz apunta a esa carpeta mediante una ruta relativa.
 
 El MSI registra el producto en **Aplicaciones instaladas** de Windows. Una entrega con `MsiVersion` superior actualiza la anterior; una inferior se rechaza. Para reparar o desinstalar, use esa misma entrada de Windows y cierre Revit antes, ya que sus DLL pueden seguir cargadas. El instalador desactiva el cierre automático de aplicaciones y el reinicio automático del equipo. Las actualizaciones y la desinstalación conservan los presets, los registros y los CSV/JSON del usuario.
 
-La instalación por usuario evita solicitar elevación por diseño. Una política corporativa puede bloquear instalaciones MSI por usuario. No se instalan prerrequisitos del sistema desde el MSI; Revit 2023 debe estar instalado previamente.
+La instalación por usuario evita solicitar elevación por diseño. Una política corporativa puede bloquear instalaciones MSI por usuario. La versión de Revit de destino y sus prerrequisitos deben estar instalados previamente.
 
 Si ya usó `Install.ps1`, el MSI toma a su cargo el manifiesto de esta herramienta. Las carpetas de versiones instaladas manualmente se conservan porque no pertenecen al MSI. Después de adoptar el MSI, actualice por MSI para mantener coherentes la reparación y la desinstalación.
 
@@ -98,9 +119,9 @@ El paquete en `artifacts/packages/RevitCsvBridge-0.1.0-preview.7` incluye `Insta
 ```
 
 - `src/RevitCsvBridge.Core`: contratos, filtros, CSV, presets y planificación sin API de Revit.
-- `src/RevitCsvBridge/Services`: lectura y escritura estrictas en Revit 2023.
+- `src/RevitCsvBridge/Services`: lectura y escritura en Revit 2023, 2025 y 2027, con adaptación de identificadores de 32 y 64 bits.
 - `src/RevitCsvBridge/ViewModels` y `Views`: interfaz WPF/MVVM modal.
-- `tests`: pruebas de regresión del núcleo en .NET 10 y .NET Framework 4.8.
+- `tests`: pruebas de regresión del núcleo en .NET 8, .NET 10 y .NET Framework 4.8.
 - `tools/UiSmoke`: comprobación de interfaz y generación de imágenes de prueba.
 - `installer`: generador del MSI por usuario; no forma parte de la DLL cargada en Revit.
 - `scripts/BuildMsi.ps1` y `scripts/Test-Msi.ps1`: creación y comprobación del instalador.
@@ -110,4 +131,4 @@ Los errores se registran localmente en `%LOCALAPPDATA%\RevitCsvBridge\Logs`. Los
 
 La cinta usa directamente la API de Revit. No se carga `Nice3point.Revit.Extensions`, para evitar el conflicto de sus versiones con el RevitLookup antiguo instalado en esta PC. Se conservan la plantilla, el SDK y Toolkit de Nice3point.
 
-Para desactivar el complemento, cierre Revit y cambie la extensión de `%APPDATA%\Autodesk\Revit\Addins\2023\RevitCsvBridge.addin` a `.addin.disabled`. Esto conserva las configuraciones y los archivos exportados.
+Para desactivar el complemento, cierre Revit y cambie la extensión de `%APPDATA%\Autodesk\Revit\Addins\<año>\RevitCsvBridge.addin` a `.addin.disabled`. Esto conserva las configuraciones y los archivos exportados.

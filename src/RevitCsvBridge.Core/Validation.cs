@@ -38,8 +38,8 @@ namespace RevitCsvBridge.Core
             bool valid = false;
             if (p.Key.StartsWith("builtin:", StringComparison.Ordinal))
             {
-                int id;
-                valid = int.TryParse(p.Key.Substring(8), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out id) && id < 0;
+                long id;
+                valid = long.TryParse(p.Key.Substring(8), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out id) && id < 0;
             }
             else if (p.Key.StartsWith("shared:", StringComparison.Ordinal))
             {
@@ -50,8 +50,8 @@ namespace RevitCsvBridge.Core
             else if (p.Key.StartsWith("family:", StringComparison.Ordinal))
             {
                 var parts = p.Key.Substring(7).Split(':');
-                int id;
-                valid = parts.Length == 2 && !string.IsNullOrWhiteSpace(parts[0]) && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out id);
+                long id;
+                valid = parts.Length == 2 && !string.IsNullOrWhiteSpace(parts[0]) && long.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out id);
             }
             else valid = new[] { "$id", "$uniqueId", "$family", "$type", "$category" }.Contains(p.Key) && p.Scope == ParameterScope.Instance;
             Require(valid, "Identificador de parámetro no válido: " + p.Key);

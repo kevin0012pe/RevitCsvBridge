@@ -88,7 +88,7 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <DockPanel Margin="0,0,0,12">
             <StackPanel><TextBlock Text="Parámetros · CSV" FontSize="25" FontWeight="SemiBold"/>
-                <TextBlock Text="Revit 2023   |   Modelo activo y vínculos   |   Instancias y tipos" Foreground="#536C7C" Margin="0,3,0,0"/>
+                <TextBlock Text="Revit   |   Modelo activo y vínculos   |   Instancias y tipos" Foreground="#536C7C" Margin="0,3,0,0"/>
             </StackPanel>
             <Border DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center" Background="#E1EDF3" CornerRadius="4" Padding="12,7">
                 <TextBlock Text="CSV UTF-8 + presets JSON" Foreground="#176C9A"/>

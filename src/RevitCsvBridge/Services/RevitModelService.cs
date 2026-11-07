@@ -124,12 +124,12 @@ namespace RevitCsvBridge.Services
             List<RevitLinkInstance> instances;
             using (var collector = new FilteredElementCollector(_document).OfClass(typeof(RevitLinkInstance)))
                 instances = collector.Cast<RevitLinkInstance>().ToList();
-            var byType = instances.ToLookup(instance => instance.GetTypeId().IntegerValue);
+            var byType = instances.ToLookup(instance => ElementIds.GetValue(instance.GetTypeId()));
             using (var collector = new FilteredElementCollector(_document).OfClass(typeof(RevitLinkType)))
             {
                 foreach (var type in collector.Cast<RevitLinkType>().Where(type => !type.IsNestedLink).OrderBy(type => type.Name, StringComparer.CurrentCultureIgnoreCase))
                 {
-                    var placements = byType[type.Id.IntegerValue].ToList();
+                    var placements = byType[ElementIds.GetValue(type.Id)].ToList();
                     var linked = placements.Select(instance => instance.GetLinkDocument()).FirstOrDefault(document => document != null && document.IsValidObject);
                     bool available = linked != null && !linked.IsFamilyDocument;
                     string path = linked?.PathName ?? "";
@@ -184,7 +184,7 @@ namespace RevitCsvBridge.Services
             using (var collector = new FilteredElementCollector(_document).WhereElementIsNotElementType())
                 return collector.Where(IsEligible).Select(e => e.Category)
                     .Where(category => !onlyBuiltIn || category.BuiltInCategory != BuiltInCategory.INVALID)
-                    .GroupBy(c => c.Id.IntegerValue)
+                    .GroupBy(c => ElementIds.GetValue(c.Id))
                     .Select(g => new CategoryInfo { Key = CategoryKey(g.First()), Name = g.First().Name })
                     .OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
@@ -194,12 +194,12 @@ namespace RevitCsvBridge.Services
             EnsureContext();
             var selected = new HashSet<string>(categoryKeys ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
             var snapshot = NewSnapshot();
-            var typeParameters = new Dictionary<int, List<ParameterValue>>();
+            var typeParameters = new Dictionary<long, List<ParameterValue>>();
             using (var collector = new FilteredElementCollector(_document).WhereElementIsNotElementType())
             {
                 if (selected.Count > 0)
                 {
-                    var categoryIds = selected.Select(key => new ElementId(int.Parse(key, CultureInfo.InvariantCulture))).ToList();
+                    var categoryIds = selected.Select(key => ElementIds.FromValue(long.Parse(key, CultureInfo.InvariantCulture))).ToList();
                     collector.WherePasses(new ElementMulticategoryFilter(categoryIds));
                 }
                 foreach (var element in collector.Where(IsEligible))
@@ -208,7 +208,7 @@ namespace RevitCsvBridge.Services
                     snapshot.Elements.Add(CaptureElement(element, null, typeParameters));
                 }
             }
-            snapshot.Elements = snapshot.Elements.OrderBy(e => int.Parse(e.Id, CultureInfo.InvariantCulture)).ToList();
+            snapshot.Elements = snapshot.Elements.OrderBy(e => long.Parse(e.Id, CultureInfo.InvariantCulture)).ToList();
             return snapshot;
         }
 
@@ -222,7 +222,7 @@ namespace RevitCsvBridge.Services
             if (!string.Equals(snapshot.ModelKey, manifest.ModelKey, StringComparison.Ordinal))
                 throw new InvalidOperationException("Este archivo fue exportado desde otro modelo o ubicación. Abra el modelo de origen.");
             var definitions = manifest.Columns.ToDictionary(c => c.Parameter.Identity, c => c.Parameter, StringComparer.Ordinal);
-            var typeParameters = new Dictionary<int, List<ParameterValue>>();
+            var typeParameters = new Dictionary<long, List<ParameterValue>>();
             foreach (var row in manifest.Rows)
             {
                 var element = _document.GetElement(row.UniqueId);
@@ -374,22 +374,22 @@ namespace RevitCsvBridge.Services
         }
 
         private ElementRecord CaptureElement(Element element, IReadOnlyDictionary<string, ParameterDefinition>? definitions,
-            IDictionary<int, List<ParameterValue>> typeParameterCache)
+            IDictionary<long, List<ParameterValue>> typeParameterCache)
         {
             var type = _document.GetElement(element.GetTypeId()) as ElementType;
             var record = new ElementRecord
             {
-                UniqueId = element.UniqueId, Id = element.Id.IntegerValue.ToString(CultureInfo.InvariantCulture),
+                UniqueId = element.UniqueId, Id = ElementIds.GetValue(element.Id).ToString(CultureInfo.InvariantCulture),
                 CategoryKey = CategoryKey(element.Category), CategoryName = element.Category.Name,
                 TypeUniqueId = type?.UniqueId ?? "", TypeName = type?.Name ?? "", Family = type?.FamilyName ?? ""
             };
             record.Parameters.AddRange(_parameters.ReadAll(element, ParameterScope.Instance, definitions));
             if (type != null)
             {
-                if (!typeParameterCache.TryGetValue(type.Id.IntegerValue, out var typeParameters))
+                if (!typeParameterCache.TryGetValue(ElementIds.GetValue(type.Id), out var typeParameters))
                 {
                     typeParameters = _parameters.ReadAll(type, ParameterScope.Type, definitions);
-                    typeParameterCache[type.Id.IntegerValue] = typeParameters;
+                    typeParameterCache[ElementIds.GetValue(type.Id)] = typeParameters;
                 }
                 record.Parameters.AddRange(typeParameters);
             }
@@ -404,13 +404,13 @@ namespace RevitCsvBridge.Services
         private Dictionary<string, int> CountTypeInstances(IEnumerable<string> ownerUniqueIds)
         {
             var counts = ownerUniqueIds.Distinct(StringComparer.Ordinal).ToDictionary(uid => uid, uid => 0, StringComparer.Ordinal);
-            var ids = new Dictionary<int, string>();
+            var ids = new Dictionary<long, string>();
             foreach (var uid in counts.Keys)
-                if (_document.GetElement(uid) is ElementType type) ids[type.Id.IntegerValue] = uid;
+                if (_document.GetElement(uid) is ElementType type) ids[ElementIds.GetValue(type.Id)] = uid;
             if (ids.Count == 0) return counts;
             using (var collector = new FilteredElementCollector(_document).WhereElementIsNotElementType())
                 foreach (var element in collector)
-                    if (ids.TryGetValue(element.GetTypeId().IntegerValue, out var uid)) counts[uid]++;
+                    if (ids.TryGetValue(ElementIds.GetValue(element.GetTypeId()), out var uid)) counts[uid]++;
             return counts;
         }
 
@@ -467,7 +467,7 @@ namespace RevitCsvBridge.Services
         private static bool IsEligible(Element element) => element != null && element.IsValidObject &&
             !(element is ElementType) && !(element is RevitLinkInstance) && element.Category != null;
 
-        private static string CategoryKey(Category category) => category.Id.IntegerValue.ToString(CultureInfo.InvariantCulture);
+        private static string CategoryKey(Category category) => ElementIds.GetValue(category.Id).ToString(CultureInfo.InvariantCulture);
 
         private static void AddVirtual(ElementRecord record, string key, string name, string text)
         {

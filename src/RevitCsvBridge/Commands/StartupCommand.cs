@@ -31,12 +31,17 @@ public class StartupCommand : ExternalCommand
 
     private void OpenWindow()
     {
-        if (Application.ActiveUIDocument == null)
+#if REVIT2025
+        var uiApplication = UiApplication;
+#else
+        var uiApplication = Application;
+#endif
+        if (uiApplication.ActiveUIDocument == null)
         {
             Autodesk.Revit.UI.TaskDialog.Show("Revit CSV", "Abra un proyecto guardado antes de usar la herramienta.");
             return;
         }
-        var document = Application.ActiveUIDocument.Document;
+        var document = uiApplication.ActiveUIDocument.Document;
         if (document.IsFamilyDocument || document.IsLinked || document.IsReadOnly)
         {
             Autodesk.Revit.UI.TaskDialog.Show("Revit CSV", "Use un proyecto editable del modelo activo, fuera del editor de familias.");
@@ -44,7 +49,7 @@ public class StartupCommand : ExternalCommand
         }
         var viewModel = new RevitCsvBridgeViewModel(new RevitModelService(document));
         var view = new RevitCsvBridgeView(viewModel);
-        new WindowInteropHelper(view).Owner = Application.MainWindowHandle;
+        new WindowInteropHelper(view).Owner = uiApplication.MainWindowHandle;
         view.Width = Math.Min(view.Width, System.Windows.SystemParameters.WorkArea.Width - 40);
         view.Height = Math.Min(view.Height, System.Windows.SystemParameters.WorkArea.Height - 40);
         view.ShowDialog();

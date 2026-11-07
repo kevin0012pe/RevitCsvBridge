@@ -5,8 +5,11 @@ $payloadPath = Join-Path $packagePath 'payload'
 $sourceDll = Join-Path $payloadPath 'RevitCsvBridge.dll'
 if (-not (Test-Path -LiteralPath $sourceDll)) { throw 'El paquete no contiene payload\RevitCsvBridge.dll.' }
 $packageInfo = Get-Content -LiteralPath (Join-Path $packagePath 'package.json') -Raw | ConvertFrom-Json
+if ($packageInfo.name -ne 'RevitCsvBridge' -or [string]$packageInfo.revit -notin @('2023', '2025', '2027')) {
+    throw 'El paquete debe corresponder a RevitCsvBridge para Revit 2023, 2025 o 2027.'
+}
 if ($packageInfo.version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') { throw 'La versión del paquete no es válida.' }
-$addinRoot = Join-Path $env:APPDATA 'Autodesk\Revit\Addins\2023'
+$addinRoot = Join-Path $env:APPDATA ('Autodesk\Revit\Addins\' + $packageInfo.revit)
 $relativeAssembly = 'RevitCsvBridge/' + $packageInfo.version + '/RevitCsvBridge.dll'
 $versionRoot = Join-Path $addinRoot ('RevitCsvBridge/' + $packageInfo.version)
 $manifestPath = Join-Path $addinRoot 'RevitCsvBridge.addin'
@@ -18,7 +21,13 @@ if (Test-Path -LiteralPath $manifestPath) {
 }
 $payloadFiles = @(Get-ChildItem -LiteralPath $payloadPath -File)
 if (@($packageInfo.files).Count -ne $payloadFiles.Count) { throw 'El contenido del paquete no coincide con su inventario.' }
+if ([int]$packageInfo.revit -ge 2025 -and -not [IO.File]::Exists((Join-Path $payloadPath 'RevitCsvBridge.deps.json'))) {
+    throw 'El paquete debe incluir RevitCsvBridge.deps.json para resolver las dependencias de .NET.'
+}
 foreach ($file in $payloadFiles) {
+    $allowedFile = $file.Name -match '^[A-Za-z0-9][A-Za-z0-9._-]*\.dll$' -or
+        ([int]$packageInfo.revit -ge 2025 -and $file.Name -eq 'RevitCsvBridge.deps.json')
+    if (-not $allowedFile) { throw ('Archivo de payload no permitido: ' + $file.Name) }
     if ($file.Name -match '^RevitAPI(UI)?\.dll$') { throw 'El paquete no debe redistribuir las DLL de Autodesk.' }
     $record = @($packageInfo.files | Where-Object { $_.name -eq $file.Name })
     if ($record.Count -ne 1 -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $record[0].sha256) {
@@ -66,5 +75,5 @@ if (Test-Path -LiteralPath $manifestPath) {
     $backupPath = $manifestPath + '.' + (Get-Date -Format 'yyyyMMddHHmmss') + '.backup'
     [IO.File]::Replace($temporaryManifest, $manifestPath, $backupPath)
 } else { [IO.File]::Move($temporaryManifest, $manifestPath) }
-Write-Output ('Instalado para Revit 2023: ' + $manifestPath)
+Write-Output ('Instalado para Revit ' + $packageInfo.revit + ': ' + $manifestPath)
 Write-Output 'Cargue el complemento al iniciar Revit. Si ya está abierto, guarde su trabajo y reinícielo.'

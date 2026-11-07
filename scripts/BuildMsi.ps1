@@ -7,9 +7,9 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $packagePath = (Resolve-Path -LiteralPath $PackageRoot).Path
 $packageInfo = Get-Content -LiteralPath (Join-Path $packagePath 'package.json') -Raw | ConvertFrom-Json
-if ($packageInfo.name -ne 'RevitCsvBridge' -or $packageInfo.revit -ne 2023 -or
+if ($packageInfo.name -ne 'RevitCsvBridge' -or [string]$packageInfo.revit -notin @('2023', '2025', '2027') -or
     $packageInfo.version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') {
-    throw 'El paquete no corresponde a una version valida de RevitCsvBridge para Revit 2023.'
+    throw 'El paquete no corresponde a una version valida de RevitCsvBridge para Revit 2023, 2025 o 2027.'
 }
 if ($MsiVersion -notmatch '^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,4})$') {
     throw 'MsiVersion debe tener tres numeros: mayor.menor.compilacion, por ejemplo 0.1.7.'
@@ -21,7 +21,8 @@ if ($numericVersion.Major -gt 255 -or $numericVersion.Minor -gt 255 -or $numeric
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $projectRoot 'artifacts\installers' }
 $outputPath = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $outputPath -Force | Out-Null
-$msiPath = Join-Path $outputPath ('RevitCsvBridge-' + $packageInfo.version + '-SingleUser.msi')
+$revitSuffix = if ([int]$packageInfo.revit -eq 2023) { '' } else { '-Revit' + $packageInfo.revit }
+$msiPath = Join-Path $outputPath ('RevitCsvBridge-' + $packageInfo.version + $revitSuffix + '-SingleUser.msi')
 if (Test-Path -LiteralPath $msiPath) {
     throw ('Ya existe ese MSI; no se sobrescriben entregas anteriores: ' + $msiPath)
 }
@@ -38,7 +39,7 @@ if (-not (Test-Path -LiteralPath $msiPath)) { throw 'El generador no produjo el 
     name = 'RevitCsvBridge'
     version = $packageInfo.version
     msiVersion = $MsiVersion
-    revit = 2023
+    revit = [int]$packageInfo.revit
     scope = 'perUser'
     file = [IO.Path]::GetFileName($msiPath)
     sha256 = (Get-FileHash -LiteralPath $msiPath -Algorithm SHA256).Hash

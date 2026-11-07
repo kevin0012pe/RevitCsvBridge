@@ -32,7 +32,7 @@ namespace RevitCsvBridge.Services
                 exportedDefinitions?.TryGetValue(identity, out exportedDefinition);
                 var value = Read(owner, parameter, scope, exportedDefinition);
                 if (!identities.Add(value.Definition.Identity))
-                    throw new InvalidOperationException("El elemento " + owner.Id.IntegerValue +
+                    throw new InvalidOperationException("El elemento " + ElementIds.GetValue(owner.Id) +
                         " contiene dos parámetros con la misma identidad técnica: " + value.Definition.Name + ".");
                 result.Add(value);
             }
@@ -109,7 +109,7 @@ namespace RevitCsvBridge.Services
                         UnitUtils.ConvertFromInternalUnits(number, new ForgeTypeId(definition.UnitId))).ToString("G17", Invariant);
                     break;
                 case ValueKind.ElementReference:
-                    value.RawValue = value.ExportValue = parameter.AsElementId().IntegerValue.ToString(Invariant);
+                    value.RawValue = value.ExportValue = ElementIds.GetValue(parameter.AsElementId()).ToString(Invariant);
                     break;
             }
             return value;
@@ -169,7 +169,7 @@ namespace RevitCsvBridge.Services
 
         private string? GetKey(Element owner, Parameter parameter)
         {
-            var id = parameter.Id.IntegerValue;
+            var id = ElementIds.GetValue(parameter.Id);
             if (id < -1) return "builtin:" + id.ToString(Invariant);
             if (parameter.IsShared) return "shared:" + parameter.GUID.ToString("D").ToLowerInvariant();
             if (_document.GetElement(parameter.Id) is ParameterElement parameterElement)

@@ -1,5 +1,25 @@
 # Comprobación de la primera versión
 
+## Entrega preview.8 para Revit 2025 y 2027 — 06/11/2026
+
+- Generadas las DLL, los ZIP con dependencias y los MSI por usuario de `0.1.0-preview.8`, con versión MSI `0.1.8`, para 2025 y 2027.0.1 o posterior.
+- Ambas compilaciones del complemento finalizaron con cero errores y cero advertencias. Se ejecutaron 50/50 pruebas del núcleo en .NET 8 y 50/50 en .NET 10, incluidas las identidades de 64 bits. La prueba de interfaz pasó en ambas plataformas y se inspeccionaron imágenes generadas.
+- Referencias de compilación obtenidas de los paquetes Nice3point.Revit.Api.RevitAPI/RevitAPIUI de NuGet con firma de repositorio verificada. Se usaron versiones de ensamblado `25.0.0.0` y `27.0.10.0`. El origen y los hashes están en `artifacts/references/<versión>/provenance.json`. Las DLL de Autodesk quedan fuera del contenido distribuido.
+- Ambos MSI pasaron verificación de tablas, alcance por usuario, destinos por año, reglas de actualización y bloqueo de downgrade, y comparación SHA-256 de la cabina con el inventario. Cada uno contiene 23 archivos, incluidos seis DLL y `RevitCsvBridge.deps.json`. Se verificaron también los hashes del payload en cada ZIP y la ausencia de componentes MSI compartidos entre los dos años.
+- Correcciones durante la generación. Se restaura la plataforma seleccionada antes de limpiar al alternar R25/R27. El comando adapta la propiedad `UiApplication` de Toolkit 2025. La referencia completa a WindowsDesktop resuelve los conflictos MSB3277 descritos en la guía de Autodesk. La inspección MSI acepta carpetas OneDrive y sigue rechazando enlaces simbólicos y uniones de directorio.
+- Avisos restantes de las herramientas auxiliares. UiSmoke emite cuatro CS8602 por anotaciones de nulabilidad de DataView.Table, con ejecución correcta. WiX emite WIX1103 por la versión asignada al manifiesto XML, según la política de actualización ya documentada para preview.7.
+- Pendientes las pruebas funcionales dentro de Revit, incluida la ejecución de R25 en Revit 2025.5, y la instalación, actualización, reparación y desinstalación en una cuenta de prueba. Los informes están junto a cada MSI en `.msi.validation.json` y los registros en `artifacts/build-logs`.
+
+## Compatibilidad 2023, 2025 y 2027 — cambios del 06/11/2026
+
+- Configuraciones R23, R25 y R27 con dependencias bloqueadas por año y paquetes/instaladores independientes. Se conserva la identidad de actualización del MSI de 2023.
+- Lectura, agrupación, ordenación y exportación de identificadores de 64 bits en las API modernas. Los presets y manifiestos aceptan las identidades antiguas y las nuevas. Los valores de parámetros enteros mantienen el rango de 32 bits de la API.
+- Se añadió una regresión para identidades de parámetros de 32 y 64 bits, recorrido de presets/CSV e identidades fuera del rango permitido.
+- Comprobaciones estáticas realizadas el 06/11/2026. Análisis sintáctico C# con símbolos de las tres versiones, análisis de los cuatro scripts PowerShell, XML/JSON, propiedades MSBuild de R23/R25/R27 y restauración de dependencias. Las referencias de Toolkit fijan como mínimo Revit 2027.0.1 para R27.
+- La revisión inicial se realizó sin compilar por instrucción del usuario. Su solicitud posterior autorizó la generación de DLL e instaladores para 2025 y 2027. El empaquetado ejecuta pruebas del núcleo y de interfaz y crea un informe de verificación `.msi.validation.json` junto a cada MSI. La validación dentro de Revit permanece pendiente.
+- Al validar, incluir Revit 2025.4 con .NET 8 y 2025.5 con .NET 10, además de 2023 y 2027.0.1 o posterior. Comprobar categorías locales, vínculos y tipos con IDs superiores a Int32.MaxValue, exportación/importación y presets existentes.
+- Comprobar también que instalar, actualizar, reparar o desinstalar el paquete de un año conserva el registro y las DLL de los otros años.
+
 ## Cambio preview.7: instalador MSI por usuario
 
 - Generador independiente basado en WixSharp y en la plantilla Nice3point 6.3.2. Instala el manifiesto y las DLL para Revit 2023 bajo AppData del usuario actual.

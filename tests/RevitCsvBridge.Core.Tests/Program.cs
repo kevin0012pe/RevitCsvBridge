@@ -37,6 +37,7 @@ var tests = new (string Name, Action Run)[]
     ("Omitted rows do not introduce type conflicts", SubsetRows),
     ("Duplicate parameter and element identities rejected", DuplicateIdentities),
     ("Presets serialize safely and round trip", PresetRoundTrip),
+    ("32-bit and 64-bit parameter identities survive presets and CSV imports", ParameterIdentityWidths),
     ("Invalid future null and malformed presets rejected", InvalidPresets),
     ("JSON duplicate properties, metadata and missing schema rejected", InvalidJson),
     ("Manifest save load and UTF-8 BOM", ManifestRoundTrip),
@@ -371,6 +372,53 @@ static void InDirectory(Action<string> action)
 static void PresetRoundTrip()
 {
     InDirectory(dir => { var f = Fixture(); var path = Path.Combine(dir, "preset.json"); PresetStore.Save(path, f.Preset); var result = PresetStore.Load(path); Check(result.Id == f.Preset.Id && result.Columns[0].Parameter.Identity == f.Preset.Columns[0].Parameter.Identity); });
+}
+static void ParameterIdentityWidths()
+{
+    InDirectory(dir =>
+    {
+        foreach (var key in new[]
+        {
+            "builtin:-1001", "family:family-uid:42",
+            "builtin:-2147483649", "builtin:-9223372036854775808",
+            "family:family-uid:2147483648", "family:family-uid:9223372036854775807"
+        })
+        {
+            var definition = Def("Identity");
+            definition.Key = key;
+            var fixture = Fixture(Val(definition, "original"));
+            var presetPath = Path.Combine(dir, "preset.json");
+            PresetStore.Save(presetPath, fixture.Preset);
+            var preset = PresetStore.Load(presetPath);
+            Check(preset.Columns[0].Parameter.Key == key);
+            var bundle = ExchangeService.CreateExport(fixture.Snapshot, preset);
+            var csvPath = Path.Combine(dir, "identities.csv");
+            ExchangeService.Save(csvPath, bundle);
+            var manifest = ExchangeService.LoadManifest(csvPath);
+            Clean(ImportPlanner.Create(File.ReadAllText(csvPath), manifest, fixture.Snapshot, EmptyCellPolicy.Keep), 0);
+            var plan = ImportPlanner.Create(Edit(bundle, "Identity", "changed"), manifest, fixture.Snapshot, EmptyCellPolicy.Keep);
+            Clean(plan, 1);
+            Check(plan.Changes[0].Parameter.Key == key);
+        }
+    });
+    foreach (var key in new[]
+    {
+        "builtin:0", "builtin:1", "builtin:-9223372036854775809",
+        "family:family-uid:9223372036854775808", "family:family-uid:-9223372036854775809"
+    })
+    {
+        var fixture = Fixture();
+        fixture.Preset.Columns[0].Parameter.Key = key;
+        Throws<FormatException>(() => PresetStore.Validate(fixture.Preset));
+        Throws<FormatException>(() => ExchangeService.CreateExport(fixture.Snapshot, fixture.Preset));
+        fixture.Bundle.Manifest.Columns[0].Parameter.Key = key;
+        Blocked(Plan(fixture));
+    }
+    var integerDefinition = Def("Integer", ValueKind.Integer);
+    integerDefinition.Key = "family:family-uid:2147483648";
+    var integerFixture = Fixture(Val(integerDefinition, "1"));
+    Clean(Plan(integerFixture, Edit(integerFixture.Bundle, "Integer", "2147483647")), 1);
+    Blocked(Plan(integerFixture, Edit(integerFixture.Bundle, "Integer", "2147483648")));
 }
 static void InvalidPresets()
 {

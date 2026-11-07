@@ -1,6 +1,6 @@
 # Implementation contract
 
-Target: Revit 2023, .NET Framework 4.8. User interface Spanish. Generated Nice3point add-in with modal WPF window, CSV values and JSON presets/sidecar only. No Excel dependencies. All work in this folder.
+Targets: Revit 2023 (.NET Framework 4.8), Revit 2025 (.NET 8), Revit 2027.0.1 or later (.NET 10). User interface Spanish. Generated Nice3point add-in with modal WPF window, CSV values and JSON presets/sidecar only. No Excel dependencies. All work in this folder.
 
 Core public DTOs are in src/RevitCsvBridge.Core/Contracts.cs; coordinate changes before changing them. Core is netstandard2.0. EmptyCellPolicy.ClearText only clears writable text fields. Never implicitly switch instance/type scope. Missing parameter is not empty and does not satisfy NotEqual. Preserve whitespace in text; compare numbers invariantly. Revit model access remains on the Revit command thread.
 
@@ -23,4 +23,4 @@ Adapter public sealed class RevitModelService in namespace RevitCsvBridge.Servic
 
 Parameter keys: builtin:<negative integer>; shared:<guid>; project:<ParameterElement.UniqueId>; family:<family uid>:<parameter id> if parameter has no project-level definition. Full identity includes scope. UnitId is Revit ForgeTypeId string; Number ExportValue uses UnitUtils.ConvertFromInternalUnits and G17 invariant, RawValue always internal units G17. Boolean true/false; references export-only. ModelKey must combine document project info UID with canonical saved project path (or central/cloud identity if feasible); do not identify by title alone. Unsaved models disallow export/import to avoid ambiguous provenance. Same-path model copies still cannot be universally distinguished; document this.
 
-Root owns UI, application/command, add-in csproj, documentation, packaging. Core agent owns core project/services and tests; adapter agent owns Services only. Agents do not deploy or launch Revit. Build should use DeployAddin=false and Release.R23. All observed limitations must be documented, especially no live Revit validation yet.
+Root owns UI, application/command, add-in csproj, documentation, packaging. Core agent owns core project/services and tests; adapter agent owns Services only. Agents do not deploy or launch Revit. When authorized, builds should use DeployAddin=false and Release.R23, Release.R25 or Release.R27. The subsequent user request on 2026-11-06 authorizes DLL and installer generation for Revit 2025 and 2027 only. All observed limitations must be documented, especially no live Revit validation yet.

@@ -16,6 +16,13 @@ internal static class Program
 {
     // Keep this identity for every single-user release for Revit 2023.
     internal static readonly Guid UpgradeCode = new("8AB449E1-4419-4E66-9E35-CC586C404709");
+    private static Guid GetUpgradeCode(int revitVersion) => revitVersion switch
+    {
+        2023 => UpgradeCode,
+        2025 => new Guid("4B041202-B4A0-46C0-9D7D-0B799FBB1305"),
+        2027 => new Guid("A3259033-83D9-4E33-8841-2E38D39933C7"),
+        _ => throw new InvalidDataException("Versión de Revit no admitida.")
+    };
     internal const string ManifestFileId = "RevitCsvBridgeManifest";
     private static readonly Regex ReleasePattern = new(@"^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$", RegexOptions.CultureInvariant);
 
@@ -25,11 +32,12 @@ internal static class Program
         {
             var options = Options.Parse(args);
             var package = Package.Read(options.PackageDirectory);
+            var upgradeCode = GetUpgradeCode(package.RevitVersion);
             if (IoFile.Exists(options.OutputFile))
                 throw new IOException("El MSI de destino ya existe. Use otra versión o una ruta nueva.");
 
             Directory.CreateDirectory(Path.GetDirectoryName(options.OutputFile)!);
-            var staging = Path.Combine(AppContext.BaseDirectory, "staging", package.Version + "-" + options.MsiVersion);
+            var staging = Path.Combine(AppContext.BaseDirectory, "staging", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(staging);
             var manifestPath = Path.Combine(staging, "RevitCsvBridge.addin");
             package.Manifest.Root!.Element("AddIn")!.Element("Assembly")!.Value =
@@ -46,26 +54,26 @@ internal static class Program
             foreach (var file in package.Files)
             {
                 var relativeTarget = $"RevitCsvBridge/{package.Version}/{file.Name}";
-                payload.Add(CreateFile(file.Path, relativeTarget, targetFiles));
+                payload.Add(CreateFile(file.Path, relativeTarget, targetFiles, staging));
             }
             var documents = package.Documentation.Select(file => new ContentFile(file, $"Documentation/{Path.GetFileName(file)}")).ToList();
             documents.AddRange(Directory.EnumerateFiles(package.LicensesDirectory, "*", SearchOption.AllDirectories)
                 .Select(file => new ContentFile(file, "Documentation/licenses/" + Path.GetRelativePath(package.LicensesDirectory, file).Replace('\\', '/'))));
-            payload.AddRange(CreateContentDirectories(documents, $"RevitCsvBridge/{package.Version}", targetFiles));
+            payload.AddRange(CreateContentDirectories(documents, $"RevitCsvBridge/{package.Version}", targetFiles, staging));
 
             var rootManifest = new WixFile(new Id(ManifestFileId), manifestPath);
             targetFiles.Add(ManifestFileId, "RevitCsvBridge.addin");
-            var project = new Project("Revit CSV Bridge para Revit 2023",
-                new Dir(new Id("Revit2023Addins"), @"%AppDataFolder%\Autodesk\Revit\Addins\2023",
+            var project = new Project($"Revit CSV Bridge para Revit {package.RevitVersion}",
+                new Dir(new Id($"Revit{package.RevitVersion}Addins"), $@"%AppDataFolder%\Autodesk\Revit\Addins\{package.RevitVersion}",
                     rootManifest,
                     new Dir(new Id("ProductDirectory"), "RevitCsvBridge",
                         new Dir(new Id("PayloadVersionDirectory"), package.Version, payload.ToArray()))),
                 new Property("MSIRESTARTMANAGERCONTROL", "DisableShutdown"),
-                new Property("WIXUI_EXITDIALOGOPTIONALTEXT", "El complemento se cargará al abrir Revit 2023. Guarde su trabajo y reinicie Revit manualmente cuando esté listo."),
+                new Property("WIXUI_EXITDIALOGOPTIONALTEXT", $"El complemento se cargará al abrir Revit {package.RevitVersion}. Guarde su trabajo y reinicie Revit manualmente cuando esté listo."),
                 new Property("ARPCOMMENTS", "Instalación para el usuario actual. Cierre Revit antes de actualizar, reparar o desinstalar."))
             {
-                GUID = UpgradeCode,
-                UpgradeCode = UpgradeCode,
+                GUID = upgradeCode,
+                UpgradeCode = upgradeCode,
                 Version = options.MsiVersion,
                 Scope = InstallScope.perUser,
                 Platform = Platform.x64,
@@ -88,7 +96,7 @@ internal static class Program
 
             // Keep native Windows Installer dialogs and omit the default WiX sample license.
             project.RemoveDialogsBetween(NativeDialogs.WelcomeDlg, NativeDialogs.CustomizeDlg);
-            project.WixSourceGenerated += document => ConfigureComponents(document, targetFiles, options.MsiVersion);
+            project.WixSourceGenerated += document => ConfigureComponents(document, targetFiles, options.MsiVersion, package.RevitVersion, upgradeCode);
             var built = project.BuildMsi();
             if (!IoFile.Exists(built) || !Path.GetFullPath(built).Equals(options.OutputFile, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("WiX no generó el MSI solicitado.");
@@ -103,36 +111,40 @@ internal static class Program
         }
     }
 
-    private static WixFile CreateFile(string source, string relativeTarget, Dictionary<string, string> targets)
+    private static WixFile CreateFile(string source, string relativeTarget, Dictionary<string, string> targets, string staging)
     {
         var id = "File_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(relativeTarget)))[..24];
         targets.Add(id, relativeTarget);
         // Native cabinet creation still encounters MAX_PATH for deeply nested license filenames.
         // Use compact build-only sources; ConfigureComponents restores the real installed filename.
-        var staged = Path.Combine(AppContext.BaseDirectory, "staging", id + Path.GetExtension(source));
+        var staged = Path.Combine(staging, id + Path.GetExtension(source));
         IoFile.Copy(source, staged, true);
         return new WixFile(new Id(id), staged);
     }
 
     private static IEnumerable<WixEntity> CreateContentDirectories(IReadOnlyList<ContentFile> content, string parentTarget,
-        Dictionary<string, string> targets)
+        Dictionary<string, string> targets, string staging)
     {
         foreach (var file in content.Where(file => !file.Target.Contains('/')))
-            yield return CreateFile(file.Source, parentTarget + "/" + file.Target, targets);
+            yield return CreateFile(file.Source, parentTarget + "/" + file.Target, targets, staging);
         foreach (var directory in content.Where(file => file.Target.Contains('/')).GroupBy(file => file.Target.Split('/')[0]))
         {
             var relativeTarget = parentTarget + "/" + directory.Key;
             var id = "Directory_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(relativeTarget)))[..24];
             var nested = directory.Select(file => file with { Target = file.Target[(directory.Key.Length + 1)..] }).ToArray();
-            yield return new Dir(new Id(id), directory.Key, CreateContentDirectories(nested, relativeTarget, targets).ToArray());
+            yield return new Dir(new Id(id), directory.Key, CreateContentDirectories(nested, relativeTarget, targets, staging).ToArray());
         }
     }
 
-    private static void ConfigureComponents(XDocument document, IReadOnlyDictionary<string, string> targetFiles, Version msiVersion)
+    private static void ConfigureComponents(XDocument document, IReadOnlyDictionary<string, string> targetFiles, Version msiVersion,
+        int revitVersion, Guid upgradeCode)
     {
         var package = document.Descendants().Single(element => element.Name.LocalName == "Package");
         var ns = package.Name.Namespace;
-        var addinsDirectory = package.Descendants(ns + "Directory").Single(element => (string?)element.Attribute("Id") == "Revit2023Addins");
+        var addinsDirectory = package.Descendants(ns + "Directory").Single(element => (string?)element.Attribute("Id") == $"Revit{revitVersion}Addins");
+        var registryKey = revitVersion == 2023
+            ? @"Software\RevitCsvBridge\Installer\Components"
+            : $@"Software\RevitCsvBridge\Installer\Revit{revitVersion}\Components";
         var sharedDirectories = addinsDirectory.AncestorsAndSelf().ToHashSet();
         foreach (var component in package.Descendants(ns + "Component").ToArray())
         {
@@ -146,7 +158,7 @@ internal static class Program
             }
             var id = file?.Attribute("Id")?.Value;
             var identity = id != null ? targetFiles[id] : "directory:" + component.Parent!.Attribute("Id")!.Value;
-            component.SetAttributeValue("Guid", StableGuid("component:" + identity).ToString("B").ToUpperInvariant());
+            component.SetAttributeValue("Guid", StableGuid(upgradeCode, "component:" + identity).ToString("B").ToUpperInvariant());
             file?.Attribute("KeyPath")?.Remove();
             file?.SetAttributeValue("Name", Path.GetFileName(identity));
             component.Elements(ns + "RegistryKey").Remove();
@@ -156,7 +168,7 @@ internal static class Program
                 file.SetAttributeValue("DefaultVersion", msiVersion + ".0");
             component.Add(new XElement(ns + "RegistryValue",
                 new XAttribute("Root", "HKCU"),
-                new XAttribute("Key", @"Software\RevitCsvBridge\Installer\Components"),
+                new XAttribute("Key", registryKey),
                 new XAttribute("Name", component.Attribute("Id")!.Value),
                 new XAttribute("Type", "integer"),
                 new XAttribute("Value", "1"),
@@ -167,9 +179,9 @@ internal static class Program
             throw new InvalidDataException("El MSI no debe ejecutar acciones personalizadas.");
     }
 
-    private static Guid StableGuid(string name)
+    private static Guid StableGuid(Guid upgradeCode, string name)
     {
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(UpgradeCode + ":" + name))[..16];
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(upgradeCode + ":" + name))[..16];
         return new Guid(bytes);
     }
 
@@ -198,7 +210,7 @@ internal static class Program
 
     private sealed record PayloadFile(string Name, string Path, string Sha256);
 
-    private sealed record Package(string Version, XDocument Manifest, IReadOnlyList<PayloadFile> Files,
+    private sealed record Package(string Version, int RevitVersion, XDocument Manifest, IReadOnlyList<PayloadFile> Files,
         IReadOnlyList<string> Documentation, string LicensesDirectory)
     {
         public static Package Read(string directory)
@@ -207,9 +219,10 @@ internal static class Program
             using var json = JsonDocument.Parse(IoFile.ReadAllText(infoPath));
             var info = json.RootElement;
             var version = info.GetProperty("version").GetString() ?? "";
-            if (info.GetProperty("name").GetString() != "RevitCsvBridge" || info.GetProperty("revit").GetInt32() != 2023 ||
+            var revitVersion = info.GetProperty("revit").GetInt32();
+            if (info.GetProperty("name").GetString() != "RevitCsvBridge" || revitVersion is not (2023 or 2025 or 2027) ||
                 !ReleasePattern.IsMatch(version))
-                throw new InvalidDataException("El paquete no es una versión válida de RevitCsvBridge para Revit 2023.");
+                throw new InvalidDataException("El paquete no es una versión válida de RevitCsvBridge para Revit 2023, 2025 o 2027.");
             var payloadDirectory = Path.Combine(directory, "payload");
             var payload = new List<PayloadFile>();
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -217,7 +230,9 @@ internal static class Program
             {
                 var name = entry.GetProperty("name").GetString() ?? "";
                 var hash = entry.GetProperty("sha256").GetString() ?? "";
-                if (!Regex.IsMatch(name, @"^[A-Za-z0-9][A-Za-z0-9._-]*\.dll$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
+                var allowedFile = Regex.IsMatch(name, @"^[A-Za-z0-9][A-Za-z0-9._-]*\.dll$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
+                    (revitVersion >= 2025 && name.Equals("RevitCsvBridge.deps.json", StringComparison.OrdinalIgnoreCase));
+                if (!allowedFile ||
                     !names.Add(name) || !Regex.IsMatch(hash, @"^[0-9A-Fa-f]{64}$") ||
                     Regex.IsMatch(name, @"^RevitAPI(UI)?\.dll$", RegexOptions.IgnoreCase) ||
                     name.Equals("Nice3point.Revit.Extensions.dll", StringComparison.OrdinalIgnoreCase))
@@ -230,6 +245,8 @@ internal static class Program
             }
             if (!names.Contains("RevitCsvBridge.dll") || payload.Count != Directory.GetFileSystemEntries(payloadDirectory).Length)
                 throw new InvalidDataException("El contenido de payload no coincide con su inventario.");
+            if (revitVersion >= 2025 && !names.Contains("RevitCsvBridge.deps.json"))
+                throw new InvalidDataException("El paquete debe incluir RevitCsvBridge.deps.json para resolver las dependencias de .NET.");
             var manifestPath = Path.Combine(directory, "RevitCsvBridge.addin");
             using var reader = XmlReader.Create(manifestPath, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
             var manifest = XDocument.Load(reader);
@@ -247,7 +264,7 @@ internal static class Program
             var licenses = Path.Combine(directory, "licenses");
             if (!Directory.Exists(licenses) || !Directory.EnumerateFiles(licenses, "*", SearchOption.AllDirectories).Any())
                 throw new InvalidDataException("El paquete no contiene los avisos de terceros.");
-            return new Package(version, manifest, payload, documentation, licenses);
+            return new Package(version, revitVersion, manifest, payload, documentation, licenses);
         }
     }
 }

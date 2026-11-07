@@ -137,10 +137,19 @@ $resolvedMsi = (Resolve-Path -LiteralPath $MsiPath).Path
 $resolvedPackage = (Resolve-Path -LiteralPath $PackageRoot).Path
 Assert-Msi ($MsiVersion -match '^\d+\.\d+\.\d+$') 'MsiVersion debe tener tres numeros.'
 $package = Get-Content -LiteralPath (Join-Path $resolvedPackage 'package.json') -Raw | ConvertFrom-Json
-Assert-Msi ($package.name -eq 'RevitCsvBridge' -and [int]$package.revit -eq 2023) 'el paquete no corresponde a RevitCsvBridge/Revit 2023.'
+Assert-Msi ($package.name -eq 'RevitCsvBridge' -and [string]$package.revit -in @('2023', '2025', '2027')) 'el paquete no corresponde a RevitCsvBridge/Revit 2023, 2025 o 2027.'
 Assert-Msi ([string]$package.version -match '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') 'version del paquete no valida.'
-$expectedUpgradeCode = '{8AB449E1-4419-4E66-9E35-CC586C404709}'
-$addinRelativeRoot = 'Autodesk\Revit\Addins\2023'
+$expectedUpgradeCode = switch ([int]$package.revit) {
+    2023 { '{8AB449E1-4419-4E66-9E35-CC586C404709}' }
+    2025 { '{4B041202-B4A0-46C0-9D7D-0B799FBB1305}' }
+    2027 { '{A3259033-83D9-4E33-8841-2E38D39933C7}' }
+}
+$expectedRegistryKey = if ([int]$package.revit -eq 2023) {
+    'Software\RevitCsvBridge\Installer\Components'
+} else {
+    'Software\RevitCsvBridge\Installer\Revit' + $package.revit + '\Components'
+}
+$addinRelativeRoot = 'Autodesk\Revit\Addins\' + $package.revit
 $payloadRelativeRoot = $addinRelativeRoot + '\RevitCsvBridge\' + $package.version
 $installer = $null
 $database = $null
@@ -163,6 +172,7 @@ try {
     foreach ($row in Read-MsiRows $database 'SELECT `Property`, `Value` FROM `Property`' @('Property', 'Value')) { $properties[$row.Property] = $row.Value }
     Assert-Msi ([string]::IsNullOrEmpty([string]$properties['ALLUSERS'])) 'ALLUSERS debe estar ausente o vacio para la instalacion por usuario.'
     Assert-Msi ($properties['ProductVersion'] -eq $MsiVersion) 'ProductVersion no coincide con MsiVersion.'
+    Assert-Msi ($properties['ProductName'] -eq ('Revit CSV Bridge para Revit ' + $package.revit)) 'ProductName no identifica la version de Revit del paquete.'
     Assert-Msi ($properties['UpgradeCode'] -eq $expectedUpgradeCode) 'UpgradeCode no corresponde a la familia estable del producto.'
     Assert-Msi ($properties['REBOOT'] -eq 'ReallySuppress') 'falta REBOOT=ReallySuppress.'
     Assert-Msi ($properties['MSIRESTARTMANAGERCONTROL'] -in @('Disable', 'DisableShutdown')) 'Restart Manager podria cerrar aplicaciones.'
@@ -173,6 +183,7 @@ try {
     $registry = @{}
     foreach ($row in Read-MsiRows $database 'SELECT `Registry`, `Root`, `Key`, `Component_` FROM `Registry`' @('Registry', 'Root', 'Key', 'Component_')) {
         Assert-Msi ([int]$row.Root -eq 1) 'se ha encontrado una escritura de registro fuera de HKCU.'
+        Assert-Msi ($row.Key -eq $expectedRegistryKey) 'la clave de registro no corresponde a la version de Revit.'
         $registry[$row.Registry] = $row
     }
     $components = @{}
@@ -197,20 +208,26 @@ try {
         $filesByPath[$destination] = $file
     }
     $manifestDestination = $addinRelativeRoot + '\RevitCsvBridge.addin'
-    Assert-Msi ($filesByPath.ContainsKey($manifestDestination)) 'falta el manifiesto en la raiz Addins/2023.'
-    $expectedDllPaths = @{}
+    Assert-Msi ($filesByPath.ContainsKey($manifestDestination)) ('falta el manifiesto en la raiz Addins/' + $package.revit + '.')
+    $expectedPayloadPaths = @{}
     foreach ($expected in $package.files) {
-        Assert-Msi ([string]$expected.name -match '^[A-Za-z0-9_.-]+\.dll$') 'nombre de DLL no valido en el inventario.'
+        $allowedFile = [string]$expected.name -match '^[A-Za-z0-9][A-Za-z0-9._-]*\.dll$' -or
+            ([int]$package.revit -ge 2025 -and [string]$expected.name -eq 'RevitCsvBridge.deps.json')
+        Assert-Msi $allowedFile 'nombre de archivo no valido en el inventario.'
         $source = Join-Path (Join-Path $resolvedPackage 'payload') $expected.name
         Assert-Msi ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -eq $expected.sha256) ('SHA-256 incorrecto en el paquete: ' + $expected.name)
         $destination = $payloadRelativeRoot + '\' + $expected.name
-        Assert-Msi ($filesByPath.ContainsKey($destination)) ('falta una DLL en el destino versionado: ' + $expected.name)
+        Assert-Msi ($filesByPath.ContainsKey($destination)) ('falta un archivo de payload en el destino versionado: ' + $expected.name)
         Assert-Msi ([long]$filesByPath[$destination].FileSize -eq (Get-Item -LiteralPath $source).Length) ('tamano incorrecto en File: ' + $expected.name)
-        $expectedDllPaths[$destination] = $true
+        Assert-Msi (-not $expectedPayloadPaths.ContainsKey($destination)) ('archivo repetido en el inventario: ' + $expected.name)
+        $expectedPayloadPaths[$destination] = $true
+    }
+    if ([int]$package.revit -ge 2025) {
+        Assert-Msi ($expectedPayloadPaths.ContainsKey($payloadRelativeRoot + '\RevitCsvBridge.deps.json')) 'falta RevitCsvBridge.deps.json en el inventario.'
     }
     foreach ($destination in $filesByPath.Keys) {
-        if ($destination.EndsWith('.dll', [StringComparison]::OrdinalIgnoreCase)) {
-            Assert-Msi ($expectedDllPaths.ContainsKey($destination)) ('DLL fuera del inventario: ' + $destination)
+        if ($destination -match '\.(dll|deps\.json)$') {
+            Assert-Msi ($expectedPayloadPaths.ContainsKey($destination)) ('archivo de payload fuera del inventario: ' + $destination)
         }
     }
 
@@ -267,7 +284,8 @@ try {
     Initialize-CabinetReader
     $verificationRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts\msi-verification'
     [void](New-Item -ItemType Directory -Path $verificationRoot -Force)
-    Assert-Msi (((Get-Item -LiteralPath $verificationRoot).Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) 'la carpeta de verificacion no puede ser un enlace.'
+    # OneDrive folders carry ReparsePoint without redirecting to another directory.
+    Assert-Msi ([string]::IsNullOrEmpty([string](Get-Item -LiteralPath $verificationRoot).LinkType)) 'la carpeta de verificacion no puede ser un enlace.'
     $inspectionDirectory = Join-Path $verificationRoot ([IO.Path]::GetFileNameWithoutExtension($resolvedMsi) + '-' + [Guid]::NewGuid().ToString('N'))
     [void](New-Item -ItemType Directory -Path $inspectionDirectory)
     $extractedDirectory = Join-Path $inspectionDirectory 'files'
@@ -331,6 +349,7 @@ try {
         msi = $resolvedMsi
         msiSha256 = (Get-FileHash -LiteralPath $resolvedMsi -Algorithm SHA256).Hash
         packageVersion = [string]$package.version
+        revit = [int]$package.revit
         msiVersion = $MsiVersion
         productCode = [string]$properties['ProductCode']
         upgradeCode = [string]$properties['UpgradeCode']
@@ -338,7 +357,8 @@ try {
         limitedPrivileges = $true
         profileDestination = '%APPDATA%\' + $addinRelativeRoot
         fileCount = $files.Count
-        payloadDllCount = @($package.files).Count
+        payloadFileCount = @($package.files).Count
+        payloadDllCount = @($package.files | Where-Object { $_.name -match '\.dll$' }).Count
         embeddedCabinetCount = $media.Count
         embeddedPayloadSha256Verified = $true
         embeddedManifestAssembly = $assembly
@@ -346,7 +366,7 @@ try {
         downgradeBlocked = $true
         restartManagerShutdownDisabled = $true
         rebootSuppressed = $true
-        verification = 'Read-only MSI database validation and offline cabinet extraction; every embedded payload DLL matches the package SHA-256 inventory and the embedded manifest points to its versioned DLL. Installation/upgrade/uninstallation in a standard-user session remain to be tested.'
+        verification = 'Read-only MSI database validation and offline cabinet extraction; every embedded payload file matches the package SHA-256 inventory and the embedded manifest points to its versioned DLL. Installation/upgrade/uninstallation in a standard-user session remain to be tested.'
     }
     $report | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath ($resolvedMsi + '.validation.json') -Encoding UTF8
     Write-Output ('MSI verificado sin instalar: perUser, privilegios limitados, ' + $files.Count + ' archivos, actualizacion y bloqueo de versiones anteriores. Informe: ' + $resolvedMsi + '.validation.json')
