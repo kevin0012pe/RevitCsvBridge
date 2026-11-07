@@ -1,9 +1,9 @@
 using Nice3point.Revit.Toolkit.External;
-using RevitCsvBridge.Commands;
+using Kebimsky.Commands;
 using Autodesk.Revit.UI;
 using System.Windows.Media.Imaging;
 
-namespace RevitCsvBridge;
+namespace Kebimsky;
 
 /// <summary>
 ///     Provides the Revit application entry point.
@@ -29,7 +29,7 @@ public class Application : ExternalApplication
 
     private void CreateRibbon()
     {
-        const string tabName = "Revit CSV";
+        const string tabName = "Kebimsky";
         const string panelName = "Intercambio de datos";
         try { Application.CreateRibbonTab(tabName); }
         catch (Autodesk.Revit.Exceptions.ArgumentException)
@@ -43,7 +43,7 @@ public class Application : ExternalApplication
         var data = new PushButtonData(commandName, "Parámetros\nCSV", typeof(Application).Assembly.Location, commandName);
         var button = (PushButton)panel.AddItem(data);
         button.ToolTip = "Exportar e importar parámetros mediante CSV y configuraciones JSON.";
-        button.Image = new BitmapImage(new Uri("pack://application:,,,/RevitCsvBridge;component/Resources/Icons/RibbonIcon16.png", UriKind.Absolute));
-        button.LargeImage = new BitmapImage(new Uri("pack://application:,,,/RevitCsvBridge;component/Resources/Icons/RibbonIcon32.png", UriKind.Absolute));
+        button.Image = new BitmapImage(new Uri("pack://application:,,,/Kebimsky;component/Resources/Icons/RibbonIcon16.png", UriKind.Absolute));
+        button.LargeImage = new BitmapImage(new Uri("pack://application:,,,/Kebimsky;component/Resources/Icons/RibbonIcon32.png", UriKind.Absolute));
     }
 }

@@ -12,7 +12,7 @@ using ParameterDefinition = RevitCsvBridge.Core.ParameterDefinition;
 using ParameterValue = RevitCsvBridge.Core.ParameterValue;
 using ElementRecord = RevitCsvBridge.Core.ElementRecord;
 
-namespace RevitCsvBridge.Services
+namespace Kebimsky.Services
 {
     /// <summary>Project-only Revit adapter. Construct and call on the external command's Revit thread.</summary>
     public sealed class RevitModelService : IModelGateway

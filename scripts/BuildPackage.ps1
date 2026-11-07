@@ -1,5 +1,5 @@
 param(
-    [string]$Version = '0.1.0-preview.7',
+    [string]$Version = '0.1.0-preview.9',
     [string]$MsiVersion,
     [ValidateSet(2023, 2025, 2027)][int]$RevitVersion = 2023,
     [string]$RevitInstallPath
@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') { throw 'Versión no válida.' }
 if (-not $MsiVersion) {
     if ($Version -match '-') {
-        throw 'Las versiones preview requieren -MsiVersion numerica y creciente, por ejemplo: -Version 0.1.0-preview.7 -MsiVersion 0.1.7.'
+        throw 'Las versiones preview requieren -MsiVersion numerica y creciente, por ejemplo: -Version 0.1.0-preview.9 -MsiVersion 0.1.9.'
     }
     $MsiVersion = $Version
 }
@@ -25,13 +25,13 @@ $configuration = 'Release.R' + ($RevitVersion - 2000)
 $testFramework = switch ($RevitVersion) { 2023 { 'net48' } 2025 { 'net8.0' } 2027 { 'net10.0' } }
 $lockFileName = if ($RevitVersion -eq 2023) { 'packages.lock.json' } else { 'packages.R' + ($RevitVersion - 2000) + '.lock.json' }
 $lockFramework = switch ($RevitVersion) { 2023 { '.NETFramework,Version=v4.8' } 2025 { 'net8.0-windows7.0' } 2027 { 'net10.0-windows7.0' } }
-$packageRoot = Join-Path $projectRoot ('artifacts\packages\RevitCsvBridge-' + $Version + $revitSuffix)
+$packageRoot = Join-Path $projectRoot ('artifacts\packages\Kebimsky-' + $Version + $revitSuffix)
 $zipPath = $packageRoot + '.zip'
-$msiPath = Join-Path $projectRoot ('artifacts\installers\RevitCsvBridge-' + $Version + $revitSuffix + '-SingleUser.msi')
+$msiPath = Join-Path $projectRoot ('artifacts\installers\Kebimsky-' + $Version + $revitSuffix + '-SingleUser.msi')
 if ((Test-Path -LiteralPath $packageRoot) -or (Test-Path -LiteralPath $zipPath) -or (Test-Path -LiteralPath $msiPath)) {
     throw 'Ya existe ese paquete. Use otra versión; no se sobrescriben entregas anteriores.'
 }
-$addinProject = Join-Path $projectRoot 'src\RevitCsvBridge\RevitCsvBridge.csproj'
+$addinProject = Join-Path $projectRoot 'src\Kebimsky\Kebimsky.csproj'
 $revitBuildArguments = @()
 if ($RevitInstallPath) { $revitBuildArguments += '-p:RevitInstallPath=' + $RevitInstallPath }
 # Restore the selected framework before cleaning when switching between Revit versions.
@@ -47,11 +47,15 @@ if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas del núcleo.' }
 & dotnet run --project (Join-Path $projectRoot 'tools\UiSmoke\UiSmoke.csproj') -c Release ('-p:RevitVersion=' + $RevitVersion) -- (Join-Path $projectRoot ('artifacts\ui-check\Revit' + $RevitVersion))
 if ($LASTEXITCODE -ne 0) { throw 'Falló la comprobación de interfaz.' }
 
-$outputPath = Join-Path $projectRoot ('src\RevitCsvBridge\bin\' + $configuration)
-$payloadFiles = @(Get-ChildItem -LiteralPath $outputPath -Filter '*.dll' -File)
+$outputPath = Join-Path $projectRoot ('src\Kebimsky\bin\' + $configuration)
+$payloadFiles = @(Get-ChildItem -LiteralPath $outputPath -Filter '*.dll' -File |
+    Where-Object { $_.Name -ne 'RevitCsvBridge.dll' })
+if (-not @($payloadFiles | Where-Object { $_.Name -eq 'Kebimsky.dll' }).Count) {
+    throw 'Falta Kebimsky.dll en la salida de la compilación.'
+}
 if ($RevitVersion -ge 2025) {
-    $depsPath = Join-Path $outputPath 'RevitCsvBridge.deps.json'
-    if (-not [IO.File]::Exists($depsPath)) { throw 'Falta RevitCsvBridge.deps.json para resolver las dependencias de .NET.' }
+    $depsPath = Join-Path $outputPath 'Kebimsky.deps.json'
+    if (-not [IO.File]::Exists($depsPath)) { throw 'Falta Kebimsky.deps.json para resolver las dependencias de .NET.' }
     $payloadFiles += Get-Item -LiteralPath $depsPath
 }
 $payloadPath = Join-Path $packageRoot 'payload'
@@ -67,8 +71,8 @@ foreach ($name in @('README.md', 'TESTING.md', 'LICENSE-TEMPLATE.md')) {
     Copy-Item -LiteralPath (Join-Path $projectRoot $name) -Destination (Join-Path $packageRoot $name)
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install.ps1') -Destination (Join-Path $packageRoot 'Install.ps1')
-Copy-Item -LiteralPath (Join-Path $projectRoot 'src\RevitCsvBridge\RevitCsvBridge.addin') -Destination (Join-Path $packageRoot 'RevitCsvBridge.addin')
-Copy-Item -LiteralPath (Join-Path $projectRoot ('src\RevitCsvBridge\' + $lockFileName)) -Destination (Join-Path $packageRoot 'packages.lock.json')
+Copy-Item -LiteralPath (Join-Path $projectRoot 'src\Kebimsky\Kebimsky.addin') -Destination (Join-Path $packageRoot 'Kebimsky.addin')
+Copy-Item -LiteralPath (Join-Path $projectRoot ('src\Kebimsky\' + $lockFileName)) -Destination (Join-Path $packageRoot 'packages.lock.json')
 
 $dependencyLock = Get-Content -LiteralPath (Join-Path $packageRoot 'packages.lock.json') -Raw | ConvertFrom-Json
 $packageCache = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE '.nuget\packages' }
@@ -89,7 +93,7 @@ $notices | Set-Content -LiteralPath (Join-Path $packageRoot 'THIRD-PARTY-NOTICES
 $inventory = @(Get-ChildItem -LiteralPath $payloadPath -File | Sort-Object Name | ForEach-Object {
     [ordered]@{ name = $_.Name; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
 })
-[ordered]@{ name = 'RevitCsvBridge'; version = $Version; revit = $RevitVersion; files = $inventory } |
+[ordered]@{ name = 'Kebimsky'; version = $Version; revit = $RevitVersion; files = $inventory } |
     ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $packageRoot 'package.json') -Encoding UTF8
 & (Join-Path $PSScriptRoot 'BuildMsi.ps1') -PackageRoot $packageRoot -MsiVersion $MsiVersion
 Compress-Archive -LiteralPath $packageRoot -DestinationPath $zipPath -CompressionLevel Optimal

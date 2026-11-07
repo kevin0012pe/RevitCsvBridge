@@ -1,10 +1,12 @@
-# Revit CSV Bridge — primera versión
+# Kebimsky
 
-Complemento con configuraciones para **Revit 2023, 2025 y 2027**, generado con **Nice3point.Revit.Templates 6.3.2**. Exporta parámetros a CSV UTF-8, permite revisar cambios antes de importarlos y guarda configuraciones reutilizables en JSON. No utiliza Excel, Office ni automatización de hojas de cálculo.
+Complemento con configuraciones para **Revit 2023, 2025 y 2027**, generado con **Nice3point.Revit.Templates 6.3.2**. Su primera herramienta, **Parámetros CSV**, exporta parámetros a CSV UTF-8, permite revisar cambios antes de importarlos y guarda configuraciones reutilizables en JSON. Kebimsky es el nombre de la colección para incorporar otras utilidades de Revit. No utiliza Excel, Office ni automatización de hojas de cálculo.
+
+El cambio de marca a Kebimsky está aplicado al código fuente, pero esta versión renombrada aún no se ha compilado, empaquetado ni validado dentro de Revit. Las entregas `RevitCsvBridge` citadas más abajo son anteriores al cambio de nombre.
 
 ## Uso
 
-1. Abra un proyecto RVT guardado y editable. En la cinta, abra **Revit CSV → Intercambio de datos → Parámetros CSV**.
+1. Abra un proyecto RVT guardado y editable. En la cinta, abra **Kebimsky → Intercambio de datos → Parámetros CSV**.
 2. En **Exportar → Origen de datos**, marque el modelo activo, uno o varios vínculos, o ambos. El modelo activo está marcado inicialmente. **Todos**, **Ninguno** y **Actualizar** permiten gestionar la selección; los vínculos descargados aparecen deshabilitados. Seleccione categorías y pulse **Analizar parámetros**. Cambiar los orígenes invalida el análisis; volver a analizar reinicia columnas y filtros después de avisar.
 3. Busque parámetros, marque los que necesita y pulse **Agregar seleccionados a columnas**. Edite los encabezados y use Subir/Bajar para ordenarlos. Cada parámetro indica su alcance Instancia/Tipo. Las unidades aparecen en el nombre cuando corresponden.
 4. Añada condiciones y grupos. Un grupo marcado exige todas sus condiciones (**Y**); desmarcado exige cualquiera (**O**). Se admiten grupos anidados. El grupo principal vacío equivale a no aplicar filtros adicionales. Un grupo anidado vacío es un error.
@@ -21,7 +23,9 @@ La selección de archivos de origen pertenece a la ventana actual y no se guarda
 
 Un preset conserva categorías, filtros y grupos Y/O, columnas ordenadas, identidades de parámetros, unidades, separador y política de celdas vacías. **Guardar preset** lo almacena localmente. **Exportar preset** crea un JSON compartible. **Importar preset** crea una copia local y nunca sobrescribe otro preset por coincidencia de nombre. **Nuevo** crea una configuración vacía conservando las categorías actuales. Para duplicar una configuración, expórtela e impórtela como copia.
 
-Los presets se guardan en `%LOCALAPPDATA%\RevitCsvBridge\Presets`. El formato actual es versión 1. Se rechazan versiones futuras desconocidas y archivos malformados. Los parámetros compartidos se identifican por GUID; los incorporados por identificador de API. Los parámetros locales de proyecto/familia pueden necesitar una correspondencia al cambiar de modelo. Solo se propone una correspondencia única por nombre, ámbito, tipo de dato y unidad, y se solicita revisión antes de aceptarla. No se crean parámetros automáticamente.
+Los presets se guardan en `%LOCALAPPDATA%\Kebimsky\Presets`. Al abrir la herramienta por primera vez se copian los presets de `%LOCALAPPDATA%\RevitCsvBridge\Presets` que no existan en la carpeta nueva; si la copia se interrumpe, se reintenta en la siguiente apertura. Los archivos anteriores permanecen en su lugar. El formato actual es versión 1. Se rechazan versiones futuras desconocidas y archivos malformados. Los parámetros compartidos se identifican por GUID; los incorporados por identificador de API. Los parámetros locales de proyecto/familia pueden necesitar una correspondencia al cambiar de modelo. Solo se propone una correspondencia única por nombre, ámbito, tipo de dato y unidad, y se solicita revisión antes de aceptarla. No se crean parámetros automáticamente.
+
+El archivo acompañante de cada CSV conserva la extensión `.revitcsv.json`; el cambio de marca no altera el formato de los archivos ya exportados.
 
 ## Comportamiento de importación
 
@@ -49,7 +53,7 @@ Los presets se guardan en `%LOCALAPPDATA%\RevitCsvBridge\Presets`. El formato ac
 
 ## Compilar y probar
 
-Requiere SDK .NET 10 para desarrollo y las DLL de la API de cada Revit de destino. Visual Studio 2026 puede abrir `src/RevitCsvBridge/RevitCsvBridge.csproj` y seleccionar la configuración correspondiente.
+Requiere SDK .NET 10 para desarrollo y las DLL de la API de cada Revit de destino. Visual Studio 2026 puede abrir `src/Kebimsky/Kebimsky.csproj` y seleccionar la configuración correspondiente.
 
 | Revit | Configuraciones | Plataforma de destino | Dependencias fijadas |
 | --- | --- | --- | --- |
@@ -64,16 +68,16 @@ Para R25, utilice las referencias de Revit 2025.0–2025.4 basadas en .NET 8. Re
 Los siguientes comandos son instrucciones para la futura compilación y comprobación.
 
 ```powershell
-dotnet build src/RevitCsvBridge/RevitCsvBridge.csproj -c Release.R23 -p:DeployAddin=false -p:RestoreLockedMode=true
-dotnet build src/RevitCsvBridge/RevitCsvBridge.csproj -c Release.R25 -p:DeployAddin=false -p:RestoreLockedMode=true
-dotnet build src/RevitCsvBridge/RevitCsvBridge.csproj -c Release.R27 -p:DeployAddin=false -p:RestoreLockedMode=true
+dotnet build src/Kebimsky/Kebimsky.csproj -c Release.R23 -p:DeployAddin=false -p:RestoreLockedMode=true
+dotnet build src/Kebimsky/Kebimsky.csproj -c Release.R25 -p:DeployAddin=false -p:RestoreLockedMode=true
+dotnet build src/Kebimsky/Kebimsky.csproj -c Release.R27 -p:DeployAddin=false -p:RestoreLockedMode=true
 dotnet run --project tests/RevitCsvBridge.Core.Tests/RevitCsvBridge.Core.Tests.csproj -c Release -f net48
 dotnet run --project tests/RevitCsvBridge.Core.Tests/RevitCsvBridge.Core.Tests.csproj -c Release -f net8.0
 dotnet run --project tests/RevitCsvBridge.Core.Tests/RevitCsvBridge.Core.Tests.csproj -c Release -f net10.0
 dotnet run --project tools/UiSmoke/UiSmoke.csproj -c Release -- artifacts/ui-check
-# Compilar, comprobar y crear un paquete versionado:
-& .\scripts\BuildPackage.ps1 -Version 0.1.0-preview.8 -MsiVersion 0.1.8 -RevitVersion 2025
-& .\scripts\BuildPackage.ps1 -Version 0.1.0-preview.8 -MsiVersion 0.1.8 -RevitVersion 2027
+# Ejemplos para una futura entrega; estos comandos no se han ejecutado para Kebimsky:
+& .\scripts\BuildPackage.ps1 -Version 0.1.0-preview.9 -MsiVersion 0.1.9 -RevitVersion 2025
+& .\scripts\BuildPackage.ps1 -Version 0.1.0-preview.9 -MsiVersion 0.1.9 -RevitVersion 2027
 ```
 
 La compilación utiliza directamente las DLL de la instalación indicada en `RevitInstallPath` (por defecto `C:\Program Files\Autodesk\Revit <año>` según la configuración). Las DLL de Autodesk no se distribuyen. La compilación no despliega por defecto. Las dependencias están fijadas en el proyecto y el archivo de bloqueo NuGet.
@@ -84,51 +88,52 @@ El empaquetado también compila el generador de MSI de `installer`, basado en Wi
 
 `Version` identifica la entrega y la carpeta de DLL. `MsiVersion` es la versión numérica de Windows Installer: tres partes, hasta `255.255.65535`. Para las versiones preview se exige indicarla explícitamente. Aumente siempre `MsiVersion` en cada entrega, también al pasar de preview a estable; Windows Installer no compara el sufijo `preview`. Por ejemplo, después de `0.1.7` use `0.1.8` o una versión superior. Cada año de Revit tiene un UpgradeCode estable e independiente, de modo que las entregas actualizan únicamente ese destino.
 
-Para generar únicamente el MSI de un paquete ya preparado:
+Para generar únicamente el MSI de un paquete Kebimsky previamente preparado, por ejemplo:
 
 ```powershell
-& .\scripts\BuildMsi.ps1 -PackageRoot .\artifacts\packages\RevitCsvBridge-0.1.0-preview.7 -MsiVersion 0.1.7
+& .\scripts\BuildMsi.ps1 -PackageRoot .\artifacts\packages\Kebimsky-0.1.0-preview.9-Revit2025 -MsiVersion 0.1.9
 ```
 
 Los archivos se guardan en `artifacts/installers`, con un inventario JSON que registra versión, alcance y SHA-256. Las entregas existentes no se sobrescriben. `BuildMsi.ps1` valida las tablas del MSI, extrae su cabina sin instalarlo y compara las huellas de todas las DLL embebidas y la ruta del manifiesto. El resultado queda en `<archivo>.msi.validation.json`; los archivos de inspección permanecen en `artifacts/msi-verification`.
 
 ## Instalación y estructura
 
-La entrega `0.1.0-preview.8` está generada para Revit 2025 y 2027.0.1 o posterior. Los MSI están en `artifacts/installers/RevitCsvBridge-0.1.0-preview.8-Revit<año>-SingleUser.msi`. Cada ZIP en `artifacts/packages/RevitCsvBridge-0.1.0-preview.8-Revit<año>.zip` incluye la DLL principal y sus dependencias en `payload`. El estado de las comprobaciones está en `TESTING.md`.
+La entrega histórica `RevitCsvBridge` `0.1.0-preview.8` está generada para Revit 2025 y 2027.0.1 o posterior. Los MSI están en `artifacts/installers/RevitCsvBridge-0.1.0-preview.8-Revit<año>-SingleUser.msi`. Cada ZIP en `artifacts/packages/RevitCsvBridge-0.1.0-preview.8-Revit<año>.zip` incluye la DLL principal y sus dependencias en `payload`. El estado de las comprobaciones de esas entregas está en `TESTING.md`. Aún no hay DLL, ZIP ni MSI generados con la marca Kebimsky.
 
-Los scripts admiten 2023, 2025 y 2027. `BuildPackage.ps1 -RevitVersion <año>` genera un paquete para cada año, con 2023 como valor predeterminado. Los nombres para 2025 y 2027 incluyen `-Revit2025` o `-Revit2027` antes de `.zip` o `-SingleUser.msi`. El MSI y `Install.ps1` toman el año de `package.json` y registran el complemento en `%APPDATA%\Autodesk\Revit\Addins\<año>`. Las entregas modernas incluyen `RevitCsvBridge.deps.json` junto a las DLL.
+Los scripts admiten 2023, 2025 y 2027. `BuildPackage.ps1 -RevitVersion <año>` genera un paquete para cada año, con 2023 como valor predeterminado. Las futuras entregas se llamarán `Kebimsky-<versión>` y, para 2025 y 2027, incluirán `-Revit2025` o `-Revit2027` antes de `.zip` o `-SingleUser.msi`. El MSI y `Install.ps1` toman el año de `package.json` y registran el complemento en `%APPDATA%\Autodesk\Revit\Addins\<año>`. Los paquetes futuros incluirán `Kebimsky.dll`, `Kebimsky.addin` y, para 2025/2027, `Kebimsky.deps.json`.
 
 ### MSI para el usuario actual
 
-La entrega ya generada para 2023 incluye `artifacts/installers/RevitCsvBridge-0.1.0-preview.7-SingleUser.msi`. Guarde su trabajo y cierre Revit; después abra el MSI con doble clic desde su sesión normal de Windows. Instala solo para ese usuario, con privilegios limitados, en `%APPDATA%\Autodesk\Revit\Addins\2023`. Las DLL se guardan en `RevitCsvBridge\<Version>` y el manifiesto raíz apunta a esa carpeta mediante una ruta relativa.
+La entrega histórica `RevitCsvBridge` para 2023 incluye `artifacts/installers/RevitCsvBridge-0.1.0-preview.7-SingleUser.msi`. Guarde su trabajo y cierre Revit; después abra el MSI con doble clic desde su sesión normal de Windows. Instala solo para ese usuario, con privilegios limitados, en `%APPDATA%\Autodesk\Revit\Addins\2023`. Las DLL de esa entrega se guardan en `RevitCsvBridge\<Version>` y el manifiesto raíz apunta a esa carpeta mediante una ruta relativa.
 
 El MSI registra el producto en **Aplicaciones instaladas** de Windows. Una entrega con `MsiVersion` superior actualiza la anterior; una inferior se rechaza. Para reparar o desinstalar, use esa misma entrada de Windows y cierre Revit antes, ya que sus DLL pueden seguir cargadas. El instalador desactiva el cierre automático de aplicaciones y el reinicio automático del equipo. Las actualizaciones y la desinstalación conservan los presets, los registros y los CSV/JSON del usuario.
 
 La instalación por usuario evita solicitar elevación por diseño. Una política corporativa puede bloquear instalaciones MSI por usuario. La versión de Revit de destino y sus prerrequisitos deben estar instalados previamente.
 
-Si ya usó `Install.ps1`, el MSI toma a su cargo el manifiesto de esta herramienta. Las carpetas de versiones instaladas manualmente se conservan porque no pertenecen al MSI. Después de adoptar el MSI, actualice por MSI para mantener coherentes la reparación y la desinstalación.
+Un MSI futuro de Kebimsky podrá actualizar el MSI anterior de `RevitCsvBridge` del mismo año de Revit porque conserva su identificador de actualización. Si instaló la versión anterior manualmente, desactive `RevitCsvBridge.addin` antes de instalar el MSI de Kebimsky para evitar dos registros. El nuevo `Install.ps1` hace ese respaldo automáticamente cuando reconoce el identificador del complemento anterior.
 
 ### Paquete ZIP e instalación manual
 
 El instalador PowerShell sigue disponible. Puede copiar una versión nueva a una carpeta independiente mientras Revit está abierto; las sesiones abiertas siguen usando la versión que cargaron. Para utilizar las funciones nuevas, guarde su trabajo y cierre y vuelva a abrir las sesiones de Revit. Este comportamiento del script no garantiza que un MSI pueda retirar DLL antiguas mientras estén cargadas.
 
-El paquete en `artifacts/packages/RevitCsvBridge-0.1.0-preview.7` incluye `Install.ps1`; también se genera un ZIP junto a esa carpeta. Ejecute el instalador en PowerShell; instala solo para el usuario actual. Si Revit ya está abierto, reinícielo después de guardar su trabajo para cargar el complemento. La instalación verifica las huellas SHA-256 de los archivos del paquete y de sus copias instaladas, conserva un respaldo de un manifiesto anterior de esta misma herramienta y usa una carpeta distinta por versión dentro de `%APPDATA%\Autodesk\Revit\Addins\2023\RevitCsvBridge`. El manifiesto registra una ruta relativa a esa carpeta.
+El paquete histórico en `artifacts/packages/RevitCsvBridge-0.1.0-preview.7` incluye `Install.ps1`; también se generó un ZIP junto a esa carpeta. Ejecute el instalador en PowerShell; instala solo para el usuario actual. Si Revit ya está abierto, reinícielo después de guardar su trabajo para cargar el complemento. La instalación verifica las huellas SHA-256 de los archivos del paquete y de sus copias instaladas, conserva un respaldo de un manifiesto anterior de esta misma herramienta y usa una carpeta distinta por versión dentro de `%APPDATA%\Autodesk\Revit\Addins\2023\RevitCsvBridge`. El manifiesto registra una ruta relativa a esa carpeta.
 
 ```powershell
 & .\artifacts\packages\RevitCsvBridge-0.1.0-preview.7\Install.ps1
 ```
 
 - `src/RevitCsvBridge.Core`: contratos, filtros, CSV, presets y planificación sin API de Revit.
-- `src/RevitCsvBridge/Services`: lectura y escritura en Revit 2023, 2025 y 2027, con adaptación de identificadores de 32 y 64 bits.
-- `src/RevitCsvBridge/ViewModels` y `Views`: interfaz WPF/MVVM modal.
+- `src/Kebimsky/Kebimsky.csproj`: aplicación y ensamblado cargado por Revit.
+- `src/Kebimsky/Services`: lectura y escritura en Revit 2023, 2025 y 2027, con adaptación de identificadores de 32 y 64 bits.
+- `src/Kebimsky/ViewModels` y `Views`: interfaz WPF/MVVM modal.
 - `tests`: pruebas de regresión del núcleo en .NET 8, .NET 10 y .NET Framework 4.8.
 - `tools/UiSmoke`: comprobación de interfaz y generación de imágenes de prueba.
 - `installer`: generador del MSI por usuario; no forma parte de la DLL cargada en Revit.
 - `scripts/BuildMsi.ps1` y `scripts/Test-Msi.ps1`: creación y comprobación del instalador.
 - `TESTING.md`: estado real de las comprobaciones y pasos pendientes dentro de Revit.
 
-Los errores se registran localmente en `%LOCALAPPDATA%\RevitCsvBridge\Logs`. Los archivos `startup-AAAAMMDD.log` registran el inicio de la aplicación y los fallos al abrir la herramienta, incluso antes de crear su interfaz. Un fallo anterior a cargar la DLL solo aparece en los diarios de Revit. No se envían datos del modelo a servicios externos.
+Los errores se registran localmente en `%LOCALAPPDATA%\Kebimsky\Logs`. Los archivos `startup-AAAAMMDD.log` registran el inicio de la aplicación y los fallos al abrir la herramienta, incluso antes de crear su interfaz. Un fallo anterior a cargar la DLL solo aparece en los diarios de Revit. No se envían datos del modelo a servicios externos.
 
 La cinta usa directamente la API de Revit. No se carga `Nice3point.Revit.Extensions`, para evitar el conflicto de sus versiones con el RevitLookup antiguo instalado en esta PC. Se conservan la plantilla, el SDK y Toolkit de Nice3point.
 
-Para desactivar el complemento, cierre Revit y cambie la extensión de `%APPDATA%\Autodesk\Revit\Addins\<año>\RevitCsvBridge.addin` a `.addin.disabled`. Esto conserva las configuraciones y los archivos exportados.
+Para desactivar una futura instalación de Kebimsky, cierre Revit y cambie la extensión de `%APPDATA%\Autodesk\Revit\Addins\<año>\Kebimsky.addin` a `.addin.disabled`. Esto conserva las configuraciones y los archivos exportados. Las entregas históricas usan `RevitCsvBridge.addin`.

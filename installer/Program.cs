@@ -10,7 +10,7 @@ using WixSharp.Controls;
 using IoFile = System.IO.File;
 using WixFile = WixSharp.File;
 
-namespace RevitCsvBridge.Installer;
+namespace Kebimsky.Installer;
 
 internal static class Program
 {
@@ -23,7 +23,7 @@ internal static class Program
         2027 => new Guid("A3259033-83D9-4E33-8841-2E38D39933C7"),
         _ => throw new InvalidDataException("Versión de Revit no admitida.")
     };
-    internal const string ManifestFileId = "RevitCsvBridgeManifest";
+    internal const string ManifestFileId = "KebimskyManifest";
     private static readonly Regex ReleasePattern = new(@"^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$", RegexOptions.CultureInvariant);
 
     public static int Main(string[] args)
@@ -39,9 +39,9 @@ internal static class Program
             Directory.CreateDirectory(Path.GetDirectoryName(options.OutputFile)!);
             var staging = Path.Combine(AppContext.BaseDirectory, "staging", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(staging);
-            var manifestPath = Path.Combine(staging, "RevitCsvBridge.addin");
+            var manifestPath = Path.Combine(staging, "Kebimsky.addin");
             package.Manifest.Root!.Element("AddIn")!.Element("Assembly")!.Value =
-                $"RevitCsvBridge/{package.Version}/RevitCsvBridge.dll";
+                $"Kebimsky/{package.Version}/Kebimsky.dll";
             using (var writer = XmlWriter.Create(manifestPath, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = true }))
                 package.Manifest.Save(writer);
 
@@ -53,20 +53,20 @@ internal static class Program
             var payload = new List<WixEntity>();
             foreach (var file in package.Files)
             {
-                var relativeTarget = $"RevitCsvBridge/{package.Version}/{file.Name}";
+                var relativeTarget = $"Kebimsky/{package.Version}/{file.Name}";
                 payload.Add(CreateFile(file.Path, relativeTarget, targetFiles, staging));
             }
             var documents = package.Documentation.Select(file => new ContentFile(file, $"Documentation/{Path.GetFileName(file)}")).ToList();
             documents.AddRange(Directory.EnumerateFiles(package.LicensesDirectory, "*", SearchOption.AllDirectories)
                 .Select(file => new ContentFile(file, "Documentation/licenses/" + Path.GetRelativePath(package.LicensesDirectory, file).Replace('\\', '/'))));
-            payload.AddRange(CreateContentDirectories(documents, $"RevitCsvBridge/{package.Version}", targetFiles, staging));
+            payload.AddRange(CreateContentDirectories(documents, $"Kebimsky/{package.Version}", targetFiles, staging));
 
             var rootManifest = new WixFile(new Id(ManifestFileId), manifestPath);
-            targetFiles.Add(ManifestFileId, "RevitCsvBridge.addin");
-            var project = new Project($"Revit CSV Bridge para Revit {package.RevitVersion}",
+            targetFiles.Add(ManifestFileId, "Kebimsky.addin");
+            var project = new Project($"Kebimsky Tools para Revit {package.RevitVersion}",
                 new Dir(new Id($"Revit{package.RevitVersion}Addins"), $@"%AppDataFolder%\Autodesk\Revit\Addins\{package.RevitVersion}",
                     rootManifest,
-                    new Dir(new Id("ProductDirectory"), "RevitCsvBridge",
+                    new Dir(new Id("ProductDirectory"), "Kebimsky",
                         new Dir(new Id("PayloadVersionDirectory"), package.Version, payload.ToArray()))),
                 new Property("MSIRESTARTMANAGERCONTROL", "DisableShutdown"),
                 new Property("WIXUI_EXITDIALOGOPTIONALTEXT", $"El complemento se cargará al abrir Revit {package.RevitVersion}. Guarde su trabajo y reinicie Revit manualmente cuando esté listo."),
@@ -83,7 +83,7 @@ internal static class Program
                 MajorUpgrade = new MajorUpgrade
                 {
                     Schedule = UpgradeSchedule.afterInstallInitialize,
-                    DowngradeErrorMessage = "Ya hay una versión más reciente de Revit CSV Bridge instalada para este usuario.",
+                    DowngradeErrorMessage = "Ya hay una versión más reciente de Kebimsky Tools instalada para este usuario.",
                     AllowDowngrades = false,
                     AllowSameVersionUpgrades = false,
                     IgnoreRemoveFailure = false
@@ -91,7 +91,7 @@ internal static class Program
                 OutDir = Path.GetDirectoryName(options.OutputFile),
                 OutFileName = Path.GetFileNameWithoutExtension(options.OutputFile),
                 PreserveTempFiles = true,
-                ControlPanelInfo = { Manufacturer = "Revit CSV Bridge" }
+                ControlPanelInfo = { Manufacturer = "Kebimsky Tools" }
             };
 
             // Keep native Windows Installer dialogs and omit the default WiX sample license.
@@ -143,8 +143,8 @@ internal static class Program
         var ns = package.Name.Namespace;
         var addinsDirectory = package.Descendants(ns + "Directory").Single(element => (string?)element.Attribute("Id") == $"Revit{revitVersion}Addins");
         var registryKey = revitVersion == 2023
-            ? @"Software\RevitCsvBridge\Installer\Components"
-            : $@"Software\RevitCsvBridge\Installer\Revit{revitVersion}\Components";
+            ? @"Software\Kebimsky\Installer\Components"
+            : $@"Software\Kebimsky\Installer\Revit{revitVersion}\Components";
         var sharedDirectories = addinsDirectory.AncestorsAndSelf().ToHashSet();
         foreach (var component in package.Descendants(ns + "Component").ToArray())
         {
@@ -220,9 +220,9 @@ internal static class Program
             var info = json.RootElement;
             var version = info.GetProperty("version").GetString() ?? "";
             var revitVersion = info.GetProperty("revit").GetInt32();
-            if (info.GetProperty("name").GetString() != "RevitCsvBridge" || revitVersion is not (2023 or 2025 or 2027) ||
+            if (info.GetProperty("name").GetString() != "Kebimsky" || revitVersion is not (2023 or 2025 or 2027) ||
                 !ReleasePattern.IsMatch(version))
-                throw new InvalidDataException("El paquete no es una versión válida de RevitCsvBridge para Revit 2023, 2025 o 2027.");
+                throw new InvalidDataException("El paquete no es una versión válida de Kebimsky para Revit 2023, 2025 o 2027.");
             var payloadDirectory = Path.Combine(directory, "payload");
             var payload = new List<PayloadFile>();
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -231,7 +231,7 @@ internal static class Program
                 var name = entry.GetProperty("name").GetString() ?? "";
                 var hash = entry.GetProperty("sha256").GetString() ?? "";
                 var allowedFile = Regex.IsMatch(name, @"^[A-Za-z0-9][A-Za-z0-9._-]*\.dll$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
-                    (revitVersion >= 2025 && name.Equals("RevitCsvBridge.deps.json", StringComparison.OrdinalIgnoreCase));
+                    (revitVersion >= 2025 && name.Equals("Kebimsky.deps.json", StringComparison.OrdinalIgnoreCase));
                 if (!allowedFile ||
                     !names.Add(name) || !Regex.IsMatch(hash, @"^[0-9A-Fa-f]{64}$") ||
                     Regex.IsMatch(name, @"^RevitAPI(UI)?\.dll$", RegexOptions.IgnoreCase) ||
@@ -243,20 +243,20 @@ internal static class Program
                     throw new InvalidDataException("La huella SHA-256 no coincide: " + name);
                 payload.Add(new PayloadFile(name, path, hash));
             }
-            if (!names.Contains("RevitCsvBridge.dll") || payload.Count != Directory.GetFileSystemEntries(payloadDirectory).Length)
+            if (!names.Contains("Kebimsky.dll") || payload.Count != Directory.GetFileSystemEntries(payloadDirectory).Length)
                 throw new InvalidDataException("El contenido de payload no coincide con su inventario.");
-            if (revitVersion >= 2025 && !names.Contains("RevitCsvBridge.deps.json"))
-                throw new InvalidDataException("El paquete debe incluir RevitCsvBridge.deps.json para resolver las dependencias de .NET.");
-            var manifestPath = Path.Combine(directory, "RevitCsvBridge.addin");
+            if (revitVersion >= 2025 && !names.Contains("Kebimsky.deps.json"))
+                throw new InvalidDataException("El paquete debe incluir Kebimsky.deps.json para resolver las dependencias de .NET.");
+            var manifestPath = Path.Combine(directory, "Kebimsky.addin");
             using var reader = XmlReader.Create(manifestPath, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
             var manifest = XDocument.Load(reader);
             var addin = manifest.Root?.Elements("AddIn").SingleOrDefault();
             if (manifest.Root?.Name != "RevitAddIns" || manifest.Root.Elements().Count() != 1 || addin == null ||
-                (string?)addin.Attribute("Type") != "Application" || (string?)addin.Element("Name") != "RevitCsvBridge" ||
+                (string?)addin.Attribute("Type") != "Application" || (string?)addin.Element("Name") != "Kebimsky" ||
                 !Guid.TryParse((string?)addin.Element("AddInId"), out var addinId) ||
                 addinId != new Guid("39F68C95-83D0-4DDE-A845-9B75CE4A6143") ||
-                (string?)addin.Element("FullClassName") != "RevitCsvBridge.Application" || addin.Element("Assembly") == null)
-                throw new InvalidDataException("El manifiesto no corresponde a Revit CSV Bridge.");
+                (string?)addin.Element("FullClassName") != "Kebimsky.Application" || addin.Element("Assembly") == null)
+                throw new InvalidDataException("El manifiesto no corresponde a Kebimsky.");
             var documentation = new[] { "README.md", "TESTING.md", "LICENSE-TEMPLATE.md", "THIRD-PARTY-NOTICES.md", "package.json", "packages.lock.json" }
                 .Select(name => Path.Combine(directory, name)).ToArray();
             if (documentation.Any(path => !IoFile.Exists(path)))

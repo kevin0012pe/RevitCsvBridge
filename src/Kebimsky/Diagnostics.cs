@@ -3,7 +3,7 @@ using System.IO;
 using System.Reflection;
 using System.Text;
 
-namespace RevitCsvBridge;
+namespace Kebimsky;
 
 /// <summary>Diagnostics available before the view model can be constructed.</summary>
 internal static class Diagnostics
@@ -12,7 +12,7 @@ internal static class Diagnostics
     {
         try
         {
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RevitCsvBridge", "Logs");
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kebimsky", "Logs");
             Directory.CreateDirectory(folder);
             var assembly = typeof(Diagnostics).Assembly;
             var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;

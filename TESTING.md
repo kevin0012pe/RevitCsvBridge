@@ -1,4 +1,11 @@
-# Comprobación de la primera versión
+# Comprobaciones de Kebimsky y entregas anteriores
+
+## Cambio de marca a Kebimsky — 07/11/2026
+
+- El código fuente de la aplicación se renombra a `src/Kebimsky/Kebimsky.csproj`, con pestaña **Kebimsky** y herramienta **Parámetros CSV**. El manifiesto y la DLL de las futuras entregas se llamarán `Kebimsky.addin` y `Kebimsky.dll`.
+- El archivo acompañante `.revitcsv.json` conserva su nombre y formato. La primera apertura de la herramienta copiará los presets anteriores de `%LOCALAPPDATA%\RevitCsvBridge\Presets` a `%LOCALAPPDATA%\Kebimsky\Presets`, sin sobrescribir archivos existentes, y reintentará una copia interrumpida.
+- Por instrucción del usuario, este cambio de marca aún no se ha compilado ni ha generado DLL, paquetes o instaladores. Tampoco se han ejecutado las pruebas de la versión renombrada. Los resultados de las secciones siguientes corresponden exclusivamente a las entregas históricas `RevitCsvBridge` preview.7 y preview.8 (y a las versiones anteriores indicadas).
+- Cuando se autorice validar Kebimsky, comprobar el inicio del complemento, la migración de presets sin sobrescribir datos, la lectura de CSV con `.revitcsv.json`, la transición desde instalaciones anteriores y la actualización por año de Revit.
 
 ## Entrega preview.8 para Revit 2025 y 2027 — 06/11/2026
 

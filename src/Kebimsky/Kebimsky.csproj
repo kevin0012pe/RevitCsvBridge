@@ -41,7 +41,7 @@
 
     <Target Name="ValidateSupportedRevitVersion" BeforeTargets="BeforeBuild;CollectPackageReferences">
         <Error Condition="'$(RevitVersion)' != '2023' AND '$(RevitVersion)' != '2025' AND '$(RevitVersion)' != '2027'"
-               Text="Seleccione una configuración R23, R25 o R27 para Revit CSV Bridge."/>
+               Text="Seleccione una configuración R23, R25 o R27 para Kebimsky."/>
     </Target>
 
 </Project>

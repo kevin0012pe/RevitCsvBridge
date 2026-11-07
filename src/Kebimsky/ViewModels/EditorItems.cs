@@ -8,7 +8,7 @@ using CommunityToolkit.Mvvm.Input;
 using RevitCsvBridge.Core;
 using ParameterDefinition = RevitCsvBridge.Core.ParameterDefinition;
 
-namespace RevitCsvBridge.ViewModels;
+namespace Kebimsky.ViewModels;
 
 public sealed class ModelSourceChoice : ObservableObject
 {

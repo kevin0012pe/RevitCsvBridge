@@ -1,0 +1,10 @@
+<RevitAddIns>
+    <AddIn Type="Application">
+        <Name>Kebimsky</Name>
+        <Assembly>Kebimsky\Kebimsky.dll</Assembly>
+        <AddInId>39F68C95-83D0-4DDE-A845-9B75CE4A6143</AddInId>
+        <FullClassName>Kebimsky.Application</FullClassName>
+        <VendorId>RCB</VendorId>
+        <VendorDescription>Kebimsky Tools</VendorDescription>
+    </AddIn>
+</RevitAddIns>

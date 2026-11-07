@@ -1,6 +1,6 @@
-using RevitCsvBridge.ViewModels;
+using Kebimsky.ViewModels;
 
-namespace RevitCsvBridge.Views;
+namespace Kebimsky.Views;
 
 /// <summary>
 ///     Represents the add-in window.

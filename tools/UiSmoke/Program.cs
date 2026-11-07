@@ -9,8 +9,8 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using RevitCsvBridge.Core;
-using RevitCsvBridge.ViewModels;
-using RevitCsvBridge.Views;
+using Kebimsky.ViewModels;
+using Kebimsky.Views;
 
 internal static class Program
 {
@@ -19,7 +19,7 @@ internal static class Program
     {
         try
         {
-            string output = args.Length > 0 ? Path.GetFullPath(args[0]) : Path.Combine(Path.GetTempPath(), "RevitCsvBridge-UI");
+            string output = args.Length > 0 ? Path.GetFullPath(args[0]) : Path.Combine(Path.GetTempPath(), "Kebimsky-UI");
             Directory.CreateDirectory(output);
             var trace = new StringWriter();
             PresentationTraceSources.DataBindingSource.Listeners.Add(new TextWriterTraceListener(trace));

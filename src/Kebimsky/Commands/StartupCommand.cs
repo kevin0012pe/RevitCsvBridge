@@ -1,11 +1,11 @@
 using Autodesk.Revit.Attributes;
 using Nice3point.Revit.Toolkit.External;
-using RevitCsvBridge.ViewModels;
-using RevitCsvBridge.Views;
-using RevitCsvBridge.Services;
+using Kebimsky.ViewModels;
+using Kebimsky.Views;
+using Kebimsky.Services;
 using System.Windows.Interop;
 
-namespace RevitCsvBridge.Commands;
+namespace Kebimsky.Commands;
 
 /// <summary>
 ///     Provides the Revit external command entry point.
@@ -38,13 +38,13 @@ public class StartupCommand : ExternalCommand
 #endif
         if (uiApplication.ActiveUIDocument == null)
         {
-            Autodesk.Revit.UI.TaskDialog.Show("Revit CSV", "Abra un proyecto guardado antes de usar la herramienta.");
+            Autodesk.Revit.UI.TaskDialog.Show("Kebimsky", "Abra un proyecto guardado antes de usar la herramienta.");
             return;
         }
         var document = uiApplication.ActiveUIDocument.Document;
         if (document.IsFamilyDocument || document.IsLinked || document.IsReadOnly)
         {
-            Autodesk.Revit.UI.TaskDialog.Show("Revit CSV", "Use un proyecto editable del modelo activo, fuera del editor de familias.");
+            Autodesk.Revit.UI.TaskDialog.Show("Kebimsky", "Use un proyecto editable del modelo activo, fuera del editor de familias.");
             return;
         }
         var viewModel = new RevitCsvBridgeViewModel(new RevitModelService(document));

@@ -7,9 +7,9 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $packagePath = (Resolve-Path -LiteralPath $PackageRoot).Path
 $packageInfo = Get-Content -LiteralPath (Join-Path $packagePath 'package.json') -Raw | ConvertFrom-Json
-if ($packageInfo.name -ne 'RevitCsvBridge' -or [string]$packageInfo.revit -notin @('2023', '2025', '2027') -or
+if ($packageInfo.name -ne 'Kebimsky' -or [string]$packageInfo.revit -notin @('2023', '2025', '2027') -or
     $packageInfo.version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') {
-    throw 'El paquete no corresponde a una version valida de RevitCsvBridge para Revit 2023, 2025 o 2027.'
+    throw 'El paquete no corresponde a una version valida de Kebimsky para Revit 2023, 2025 o 2027.'
 }
 if ($MsiVersion -notmatch '^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,4})$') {
     throw 'MsiVersion debe tener tres numeros: mayor.menor.compilacion, por ejemplo 0.1.7.'
@@ -22,11 +22,11 @@ if (-not $OutputDirectory) { $OutputDirectory = Join-Path $projectRoot 'artifact
 $outputPath = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $outputPath -Force | Out-Null
 $revitSuffix = if ([int]$packageInfo.revit -eq 2023) { '' } else { '-Revit' + $packageInfo.revit }
-$msiPath = Join-Path $outputPath ('RevitCsvBridge-' + $packageInfo.version + $revitSuffix + '-SingleUser.msi')
+$msiPath = Join-Path $outputPath ('Kebimsky-' + $packageInfo.version + $revitSuffix + '-SingleUser.msi')
 if (Test-Path -LiteralPath $msiPath) {
     throw ('Ya existe ese MSI; no se sobrescriben entregas anteriores: ' + $msiPath)
 }
-$installerProject = Join-Path $projectRoot 'installer\RevitCsvBridge.Installer.csproj'
+$installerProject = Join-Path $projectRoot 'installer\Kebimsky.Installer.csproj'
 & dotnet tool restore --tool-manifest (Join-Path $projectRoot 'installer\.config\dotnet-tools.json')
 if ($LASTEXITCODE -ne 0) { throw 'Fallo la restauracion local de las herramientas WiX.' }
 & dotnet build $installerProject -c Release -p:RestoreLockedMode=true --nologo
@@ -36,7 +36,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Fallo la generacion del MSI.' }
 if (-not (Test-Path -LiteralPath $msiPath)) { throw 'El generador no produjo el MSI esperado.' }
 & (Join-Path $PSScriptRoot 'Test-Msi.ps1') -MsiPath $msiPath -PackageRoot $packagePath -MsiVersion $MsiVersion
 [ordered]@{
-    name = 'RevitCsvBridge'
+    name = 'Kebimsky'
     version = $packageInfo.version
     msiVersion = $MsiVersion
     revit = [int]$packageInfo.revit

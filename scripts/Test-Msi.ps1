@@ -96,7 +96,7 @@ function Export-MsiCabinet {
 }
 
 function Initialize-CabinetReader {
-    if ($null -ne ('RevitCsvBridge.MsiVerification.CabinetReader' -as [type])) { return }
+    if ($null -ne ('Kebimsky.MsiVerification.CabinetReader' -as [type])) { return }
     # Enumerate without extracting first. Reject a cabinet with extra/path-like entries
     # before allowing expand.exe to write any files.
     Add-Type -TypeDefinition @'
@@ -104,7 +104,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-namespace RevitCsvBridge.MsiVerification {
+namespace Kebimsky.MsiVerification {
     public static class CabinetReader {
         private delegate uint CabinetCallback(IntPtr context, uint notification, IntPtr param1, IntPtr param2);
         [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -137,7 +137,7 @@ $resolvedMsi = (Resolve-Path -LiteralPath $MsiPath).Path
 $resolvedPackage = (Resolve-Path -LiteralPath $PackageRoot).Path
 Assert-Msi ($MsiVersion -match '^\d+\.\d+\.\d+$') 'MsiVersion debe tener tres numeros.'
 $package = Get-Content -LiteralPath (Join-Path $resolvedPackage 'package.json') -Raw | ConvertFrom-Json
-Assert-Msi ($package.name -eq 'RevitCsvBridge' -and [string]$package.revit -in @('2023', '2025', '2027')) 'el paquete no corresponde a RevitCsvBridge/Revit 2023, 2025 o 2027.'
+Assert-Msi ($package.name -eq 'Kebimsky' -and [string]$package.revit -in @('2023', '2025', '2027')) 'el paquete no corresponde a Kebimsky/Revit 2023, 2025 o 2027.'
 Assert-Msi ([string]$package.version -match '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') 'version del paquete no valida.'
 $expectedUpgradeCode = switch ([int]$package.revit) {
     2023 { '{8AB449E1-4419-4E66-9E35-CC586C404709}' }
@@ -145,12 +145,12 @@ $expectedUpgradeCode = switch ([int]$package.revit) {
     2027 { '{A3259033-83D9-4E33-8841-2E38D39933C7}' }
 }
 $expectedRegistryKey = if ([int]$package.revit -eq 2023) {
-    'Software\RevitCsvBridge\Installer\Components'
+    'Software\Kebimsky\Installer\Components'
 } else {
-    'Software\RevitCsvBridge\Installer\Revit' + $package.revit + '\Components'
+    'Software\Kebimsky\Installer\Revit' + $package.revit + '\Components'
 }
 $addinRelativeRoot = 'Autodesk\Revit\Addins\' + $package.revit
-$payloadRelativeRoot = $addinRelativeRoot + '\RevitCsvBridge\' + $package.version
+$payloadRelativeRoot = $addinRelativeRoot + '\Kebimsky\' + $package.version
 $installer = $null
 $database = $null
 $summary = $null
@@ -172,7 +172,7 @@ try {
     foreach ($row in Read-MsiRows $database 'SELECT `Property`, `Value` FROM `Property`' @('Property', 'Value')) { $properties[$row.Property] = $row.Value }
     Assert-Msi ([string]::IsNullOrEmpty([string]$properties['ALLUSERS'])) 'ALLUSERS debe estar ausente o vacio para la instalacion por usuario.'
     Assert-Msi ($properties['ProductVersion'] -eq $MsiVersion) 'ProductVersion no coincide con MsiVersion.'
-    Assert-Msi ($properties['ProductName'] -eq ('Revit CSV Bridge para Revit ' + $package.revit)) 'ProductName no identifica la version de Revit del paquete.'
+    Assert-Msi ($properties['ProductName'] -eq ('Kebimsky Tools para Revit ' + $package.revit)) 'ProductName no identifica la version de Revit del paquete.'
     Assert-Msi ($properties['UpgradeCode'] -eq $expectedUpgradeCode) 'UpgradeCode no corresponde a la familia estable del producto.'
     Assert-Msi ($properties['REBOOT'] -eq 'ReallySuppress') 'falta REBOOT=ReallySuppress.'
     Assert-Msi ($properties['MSIRESTARTMANAGERCONTROL'] -in @('Disable', 'DisableShutdown')) 'Restart Manager podria cerrar aplicaciones.'
@@ -207,12 +207,12 @@ try {
         Assert-Msi ($name -notmatch '^RevitAPI(UI)?\.dll$|^Nice3point\.Revit\.Extensions\.dll$') ('dependencia no distribuible: ' + $name)
         $filesByPath[$destination] = $file
     }
-    $manifestDestination = $addinRelativeRoot + '\RevitCsvBridge.addin'
+    $manifestDestination = $addinRelativeRoot + '\Kebimsky.addin'
     Assert-Msi ($filesByPath.ContainsKey($manifestDestination)) ('falta el manifiesto en la raiz Addins/' + $package.revit + '.')
     $expectedPayloadPaths = @{}
     foreach ($expected in $package.files) {
         $allowedFile = [string]$expected.name -match '^[A-Za-z0-9][A-Za-z0-9._-]*\.dll$' -or
-            ([int]$package.revit -ge 2025 -and [string]$expected.name -eq 'RevitCsvBridge.deps.json')
+            ([int]$package.revit -ge 2025 -and [string]$expected.name -eq 'Kebimsky.deps.json')
         Assert-Msi $allowedFile 'nombre de archivo no valido en el inventario.'
         $source = Join-Path (Join-Path $resolvedPackage 'payload') $expected.name
         Assert-Msi ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -eq $expected.sha256) ('SHA-256 incorrecto en el paquete: ' + $expected.name)
@@ -222,8 +222,9 @@ try {
         Assert-Msi (-not $expectedPayloadPaths.ContainsKey($destination)) ('archivo repetido en el inventario: ' + $expected.name)
         $expectedPayloadPaths[$destination] = $true
     }
+    Assert-Msi ($expectedPayloadPaths.ContainsKey($payloadRelativeRoot + '\Kebimsky.dll')) 'falta Kebimsky.dll en el inventario.'
     if ([int]$package.revit -ge 2025) {
-        Assert-Msi ($expectedPayloadPaths.ContainsKey($payloadRelativeRoot + '\RevitCsvBridge.deps.json')) 'falta RevitCsvBridge.deps.json en el inventario.'
+        Assert-Msi ($expectedPayloadPaths.ContainsKey($payloadRelativeRoot + '\Kebimsky.deps.json')) 'falta Kebimsky.deps.json en el inventario.'
     }
     foreach ($destination in $filesByPath.Keys) {
         if ($destination -match '\.(dll|deps\.json)$') {
@@ -302,7 +303,7 @@ try {
         $cabinetName = $medium.Cabinet.Substring(1)
         $cabinetPath = Join-Path $inspectionDirectory $cabinetName
         Export-MsiCabinet $database $cabinetName $cabinetPath
-        $members = @([RevitCsvBridge.MsiVerification.CabinetReader]::ListFiles($cabinetPath))
+        $members = @([Kebimsky.MsiVerification.CabinetReader]::ListFiles($cabinetPath))
         $expectedCabinetIds = @{}
         foreach ($file in $files) {
             if ([int]$file.Sequence -gt $previousLast -and [int]$file.Sequence -le [int]$medium.LastSequence) { $expectedCabinetIds[$file.File] = $true }
@@ -342,8 +343,8 @@ try {
     Assert-Msi ($addinNodes.Count -eq 1) 'el manifiesto extraido debe declarar exactamente un complemento.'
     $addin = $addinNodes[0]
     $assembly = [string]$addin.Assembly
-    Assert-Msi ($addin.Type -eq 'Application' -and [string]$addin.AddInId -eq '39F68C95-83D0-4DDE-A845-9B75CE4A6143' -and [string]$addin.FullClassName -eq 'RevitCsvBridge.Application') 'el manifiesto extraido no corresponde al complemento.'
-    Assert-Msi ($assembly -eq ('RevitCsvBridge/' + $package.version + '/RevitCsvBridge.dll')) 'el manifiesto extraido no apunta a la DLL versionada mediante una ruta relativa.'
+    Assert-Msi ($addin.Type -eq 'Application' -and [string]$addin.SelectSingleNode('Name').InnerText -eq 'Kebimsky' -and [string]$addin.AddInId -eq '39F68C95-83D0-4DDE-A845-9B75CE4A6143' -and [string]$addin.FullClassName -eq 'Kebimsky.Application') 'el manifiesto extraido no corresponde al complemento.'
+    Assert-Msi ($assembly -eq ('Kebimsky/' + $package.version + '/Kebimsky.dll')) 'el manifiesto extraido no apunta a la DLL versionada mediante una ruta relativa.'
 
     $report = [ordered]@{
         msi = $resolvedMsi

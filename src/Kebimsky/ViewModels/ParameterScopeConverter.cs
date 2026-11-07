@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Windows.Data;
 using RevitCsvBridge.Core;
 
-namespace RevitCsvBridge.ViewModels;
+namespace Kebimsky.ViewModels;
 
 public sealed class ParameterScopeConverter : IValueConverter
 {

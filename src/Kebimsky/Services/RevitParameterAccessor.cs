@@ -7,7 +7,7 @@ using RevitCsvBridge.Core;
 using ParameterDefinition = RevitCsvBridge.Core.ParameterDefinition;
 using ParameterValue = RevitCsvBridge.Core.ParameterValue;
 
-namespace RevitCsvBridge.Services
+namespace Kebimsky.Services
 {
     /// <summary>Exact parameter identities and culture-independent value conversion.</summary>
     internal sealed class RevitParameterAccessor

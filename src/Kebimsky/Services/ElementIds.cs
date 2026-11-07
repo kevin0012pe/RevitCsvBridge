@@ -1,6 +1,6 @@
 using Autodesk.Revit.DB;
 
-namespace RevitCsvBridge.Services;
+namespace Kebimsky.Services;
 
 /// <summary>Preserves 64-bit identifiers while supporting the Revit 2023 API.</summary>
 internal static class ElementIds

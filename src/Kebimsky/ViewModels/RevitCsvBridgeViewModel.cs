@@ -17,7 +17,7 @@ using RevitCsvBridge.Core;
 using ParameterDefinition = RevitCsvBridge.Core.ParameterDefinition;
 using MessageBox = System.Windows.MessageBox;
 
-namespace RevitCsvBridge.ViewModels;
+namespace Kebimsky.ViewModels;
 
 /// <summary>Modal command UI: all model operations use the command-thread gateway.</summary>
 public sealed class RevitCsvBridgeViewModel : ObservableObject
@@ -52,7 +52,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     public RevitCsvBridgeViewModel(IModelGateway gateway, string? presetFolder = null)
     {
         _gateway = gateway ?? throw new ArgumentNullException(nameof(gateway));
-        _presetFolder = presetFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RevitCsvBridge", "Presets");
+        _presetFolder = presetFolder ?? ResolvePresetFolder();
         _filters = new GroupEditor(Parameters, InvalidateExportPreview);
         ParameterView = CollectionViewSource.GetDefaultView(Parameters);
         ParameterView.Filter = item => item is ParameterChoice choice &&
@@ -349,7 +349,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
             catch (Exception ex) when (ex is FormatException || ex is IOException || ex is UnauthorizedAccessException) { invalid++; Log(ex); }
         }
         SelectedPreset = Presets.FirstOrDefault(p => p.Path == selectedPath);
-        if (invalid > 0) Status = $"Se omitieron {invalid} presets no válidos. Revise el registro local de RevitCsvBridge.";
+        if (invalid > 0) Status = $"Se omitieron {invalid} presets no válidos. Revise el registro local de Kebimsky.";
     }
     private void SavePreset()
     {
@@ -525,7 +525,32 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         var name = new string(value.Trim().Select(c => invalid.Contains(c) ? '_' : c).ToArray()).TrimEnd('.', ' ');
         return string.IsNullOrWhiteSpace(name) ? "parametros" : name;
     }
-    private static bool Confirm(string message) => MessageBox.Show(message, "Revit CSV Bridge", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+    private static string ResolvePresetFolder()
+    {
+        var localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var current = Path.Combine(localData, "Kebimsky", "Presets");
+        var previous = Path.Combine(localData, "RevitCsvBridge", "Presets");
+        var marker = Path.Combine(localData, "Kebimsky", ".legacy-presets-migrated");
+        if (!File.Exists(marker) && Directory.Exists(previous))
+        {
+            try
+            {
+                Directory.CreateDirectory(current);
+                foreach (var path in Directory.EnumerateFiles(previous, "*.json"))
+                {
+                    var target = Path.Combine(current, Path.GetFileName(path));
+                    if (!File.Exists(target)) File.Copy(path, target);
+                }
+                File.WriteAllText(marker, "", new UTF8Encoding(false));
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Log(ex);
+            }
+        }
+        return current;
+    }
+    private static bool Confirm(string message) => MessageBox.Show(message, "Kebimsky", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
     private void TryRun(Action action)
     {
         try { action(); }
@@ -533,7 +558,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         {
             string log = Log(ex);
             Status = "No se pudo completar la operación: " + ex.Message;
-            MessageBox.Show(Status + (log.Length == 0 ? "" : "\n\nRegistro: " + log), "Revit CSV Bridge", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(Status + (log.Length == 0 ? "" : "\n\nRegistro: " + log), "Kebimsky", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally { RefreshCommands(); }
     }
@@ -541,7 +566,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     {
         try
         {
-            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RevitCsvBridge", "Logs");
+            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kebimsky", "Logs");
             Directory.CreateDirectory(directory);
             string path = Path.Combine(directory, "errors-" + DateTime.UtcNow.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".log");
             File.AppendAllText(path, DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture) + Environment.NewLine + exception + Environment.NewLine + Environment.NewLine, new UTF8Encoding(false));
