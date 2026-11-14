@@ -18,6 +18,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <Reference Include="System.Runtime.Serialization" Condition="'$(RevitVersion)' == '2023'"/>
         <!-- Revit Dependencies -->
         <PackageReference Include="Nice3point.Revit.Toolkit" Version="2023.4.2" Condition="'$(RevitVersion)' == '2023'"/>
         <PackageReference Include="Nice3point.Revit.Toolkit" Version="2025.0.1" Condition="'$(RevitVersion)' == '2025'"/>

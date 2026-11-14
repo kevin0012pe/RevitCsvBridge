@@ -1,0 +1,20 @@
+{
+  "Format": "kebimsky.type-rules",
+  "Version": 1,
+  "Scope": 0,
+  "Rules": [
+    {
+      "Enabled": true,
+      "Name": "CSRT general a estándar",
+      "SourceFamily": "CSRT_Habitaciongeneral",
+      "SourceType": "2mm",
+      "TargetFamily": "CSRT_HabitacionStandar",
+      "TargetType": "2.5mm",
+      "Field": 0,
+      "ParameterName": "",
+      "IncludeText": "",
+      "ExcludeText": "",
+      "MatchAll": false
+    }
+  ]
+}

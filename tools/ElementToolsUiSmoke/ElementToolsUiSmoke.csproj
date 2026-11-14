@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Kebimsky/TitleBlocks/Models/TitleBlockSnapshot.cs" Link="TitleBlocks/TitleBlockSnapshot.cs" />
+    <Compile Include="../../src/Kebimsky/TitleBlocks/ViewModels/TargetPickerViewModel.cs" Link="TitleBlocks/TargetPickerViewModel.cs" />
+    <Compile Include="../../src/Kebimsky/TitleBlocks/Services/BackupService.cs" Link="TitleBlocks/BackupService.cs" />
+    <Compile Include="../../src/Kebimsky/TitleBlocks/Views/TargetPickerWindow.xaml.cs" Link="TitleBlocks/TargetPickerWindow.xaml.cs" />
+    <Page Include="../../src/Kebimsky/TitleBlocks/Views/TargetPickerWindow.xaml" Link="TitleBlocks/TargetPickerWindow.xaml" />
+    <Reference Include="System.Runtime.Serialization" />
+    <ProjectReference Include="../../src/RevitCsvBridge.Core/RevitCsvBridge.Core.csproj" />
+    <Compile Include="../../src/Kebimsky/Views/TypeChangeWindow.xaml.cs" Link="Views/TypeChangeWindow.xaml.cs" />
+    <Compile Include="../../src/Kebimsky/Views/RoomTagCleanupWindow.xaml.cs" Link="Views/RoomTagCleanupWindow.xaml.cs" />
+    <Page Include="../../src/Kebimsky/Views/TypeChangeWindow.xaml" Link="Views/TypeChangeWindow.xaml" />
+    <Page Include="../../src/Kebimsky/Views/RoomTagCleanupWindow.xaml" Link="Views/RoomTagCleanupWindow.xaml" />
+  </ItemGroup>
+</Project>

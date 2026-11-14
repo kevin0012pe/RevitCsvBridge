@@ -1,0 +1,91 @@
+<Window x:Class="Kebimsky.Views.TypeChangeWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Kebimsky · Cambiar familia y tipo" Width="1220" Height="860"
+    MinWidth="900" MinHeight="640" WindowStartupLocation="CenterOwner"
+    FontFamily="Segoe UI" FontSize="13" Background="#F3F5F8" Foreground="#203344">
+    <Window.Resources>
+        <Style TargetType="Button"><Setter Property="Padding" Value="12,7"/><Setter Property="Margin" Value="3"/><Setter Property="MinHeight" Value="34"/><Setter Property="Cursor" Value="Hand"/></Style>
+        <Style TargetType="TextBox"><Setter Property="Padding" Value="7,5"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+        <Style TargetType="ComboBox"><Setter Property="Padding" Value="6,5"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+        <Style TargetType="DataGrid"><Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="CanUserAddRows" Value="False"/><Setter Property="CanUserDeleteRows" Value="False"/><Setter Property="GridLinesVisibility" Value="Horizontal"/><Setter Property="HeadersVisibility" Value="Column"/><Setter Property="RowBackground" Value="White"/><Setter Property="AlternatingRowBackground" Value="#F7F9FB"/><Setter Property="MinRowHeight" Value="30"/></Style>
+        <Style x:Key="PendingSelection" TargetType="CheckBox">
+            <Setter Property="IsEnabled" Value="False"/><Setter Property="IsHitTestVisible" Value="True"/><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/>
+            <Style.Triggers><DataTrigger Binding="{Binding Status}" Value="Por cambiar"><Setter Property="IsEnabled" Value="True"/></DataTrigger></Style.Triggers>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="18">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Text="Cambiar familia y tipo" FontSize="25" FontWeight="SemiBold"/>
+            <TextBlock Text="1. Elige el elemento actual.   2. Elige su reemplazo.   3. Revisa y aplica los cambios." Margin="0,6,0,12" TextWrapping="Wrap" Foreground="#536C7C"/>
+        </StackPanel>
+        <DockPanel Grid.Row="1" Margin="0,0,0,12">
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right"><Button Content="Importar configuración…" Click="ImportClick"/><Button Content="Exportar configuración…" Click="ExportClick"/></StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="¿Dónde buscar?" Margin="0,0,10,0" VerticalAlignment="Center"/><ComboBox x:Name="ScopeBox" Width="200" SelectionChanged="ScopeChanged" DisplayMemberPath="Label" SelectedValuePath="Value"/></StackPanel>
+        </DockPanel>
+        <TabControl Grid.Row="2" x:Name="Tabs">
+            <TabItem Header="1 · Configurar cambio">
+                <Grid Margin="12">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="210"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <TextBlock Text="CAMBIOS CONFIGURADOS" FontSize="11" FontWeight="SemiBold" Margin="4,2,0,9"/>
+                        <ListBox x:Name="RulesList" Grid.Row="1" SelectionChanged="RuleSelected" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"><ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Label}" TextWrapping="Wrap" Padding="4"/></DataTemplate></ListBox.ItemTemplate></ListBox>
+                        <WrapPanel Grid.Row="2" Margin="0,8,0,0"><Button Content="+ Otro cambio" Click="AddRuleClick"/><Button Content="Quitar" Click="RemoveRuleClick"/><Button Content="↑ Subir" Click="MoveUpClick"/><Button Content="↓ Bajar" Click="MoveDownClick"/></WrapPanel>
+                    </Grid>
+                    <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="EditorPanel" Margin="0,0,12,0">
+                            <DockPanel><CheckBox x:Name="EnabledBox" DockPanel.Dock="Right" Content="Usar este cambio" VerticalAlignment="Center" Margin="12,0,0,0" Checked="EditorCheckChanged" Unchecked="EditorCheckChanged"/><TextBox x:Name="RuleNameBox" ToolTip="Nombre de este cambio (para identificarlo en la lista)"/></DockPanel>
+                            <Grid Margin="0,14,0,12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <Border Padding="14" Background="#EDF5FA" BorderBrush="#BCD5E4" BorderThickness="1" CornerRadius="6"><StackPanel>
+                                    <TextBlock Text="1. QUÉ QUIERES CAMBIAR" FontWeight="SemiBold" Foreground="#176C9A" Margin="0,0,0,12"/>
+                                    <TextBlock Text="Familia actual" Margin="0,0,0,4"/><ComboBox x:Name="SourceFamilyBox" IsEditable="True" IsTextSearchEnabled="False" SelectionChanged="EditorSelectionChanged"/>
+                                    <TextBlock Text="Tipo actual" Margin="0,12,0,4"/><ComboBox x:Name="SourceTypeBox" IsEditable="True" IsTextSearchEnabled="False" SelectionChanged="EditorSelectionChanged"/>
+                                    <TextBlock Text="Solo se buscarán elementos con esta familia y este tipo. Un campo vacío acepta cualquiera." TextWrapping="Wrap" Foreground="#536C7C" Margin="0,10,0,0"/>
+                                </StackPanel></Border>
+                                <TextBlock Grid.Column="1" Text="→" FontSize="26" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#176C9A"/>
+                                <Border Grid.Column="2" Padding="14" Background="#F0F7F2" BorderBrush="#BDD9C5" BorderThickness="1" CornerRadius="6"><StackPanel>
+                                    <TextBlock Text="2. POR CUÁL REEMPLAZARLO" FontWeight="SemiBold" Foreground="#286D42" Margin="0,0,0,12"/>
+                                    <TextBlock Text="Nueva familia" Margin="0,0,0,4"/><ComboBox x:Name="TargetFamilyBox" IsEditable="True" IsTextSearchEnabled="False" SelectionChanged="EditorSelectionChanged"/>
+                                    <TextBlock Text="Nuevo tipo" Margin="0,12,0,4"/><ComboBox x:Name="TargetTypeBox" IsEditable="True" IsTextSearchEnabled="False" SelectionChanged="EditorSelectionChanged"/>
+                                    <TextBlock Text="Elige una familia y un tipo que ya estén cargados en el proyecto." TextWrapping="Wrap" Foreground="#536C7C" Margin="0,10,0,0"/>
+                                </StackPanel></Border>
+                            </Grid>
+                            <Expander Header="Buscar el reemplazo en la lista completa de tipos cargados" Margin="0,0,0,12"><ComboBox x:Name="TargetChoiceBox" DisplayMemberPath="Label" SelectionChanged="TargetChoiceChanged" Margin="0,8,0,0"/></Expander>
+                            <Expander x:Name="ConditionsExpander" Header="3. Condiciones opcionales · cambiar solo algunos elementos" Background="White" Padding="10" BorderBrush="#D9E1E8" BorderThickness="1"><StackPanel Margin="0,10,0,0">
+                                <TextBlock Text="Ejemplo: cambiar solo las etiquetas cuyo nombre de habitación contiene BAÑO." TextWrapping="Wrap" Foreground="#536C7C" Margin="0,0,0,10"/>
+                                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="¿Qué dato quieres comprobar?" Margin="0,0,0,4"/><ComboBox x:Name="FieldBox" DisplayMemberPath="Label" SelectedValuePath="Value" SelectionChanged="EditorSelectionChanged"/></StackPanel><StackPanel Grid.Column="2"><TextBlock Text="Nombre del parámetro (si elegiste un parámetro)" Margin="0,0,0,4"/><TextBox x:Name="ParameterBox"/></StackPanel></Grid>
+                                <TextBlock Text="Debe contener este texto · ejemplo: BAÑO; COCINA" Margin="0,10,0,4"/><TextBox x:Name="IncludeBox" AcceptsReturn="True" Height="48" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"/>
+                                <CheckBox x:Name="MatchAllBox" Content="Debe contener TODOS los textos. Desmarcado: basta con UNO." Margin="0,8,0,4" Checked="EditorCheckChanged" Unchecked="EditorCheckChanged"/>
+                                <TextBlock Text="Excepto si contiene · ejemplo: ACCESIBLE" Margin="0,6,0,4"/><TextBox x:Name="ExcludeBox" AcceptsReturn="True" Height="48" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"/>
+                                <TextBlock Text="Separa textos con ; o saltos de línea. Deja ambos cuadros vacíos para cambiar todos los elementos del origen. Los campos de habitación se leen de habitaciones y etiquetas; para otras familias usa parámetros." TextWrapping="Wrap" Foreground="#536C7C" Margin="0,8,0,0"/>
+                            </StackPanel></Expander>
+                            <Border Background="#E8EFF6" CornerRadius="5" Padding="12" Margin="0,12,0,0"><TextBlock x:Name="ChangeSummaryText" TextWrapping="Wrap" Foreground="#203344" FontWeight="SemiBold"/></Border>
+                            <TextBlock Text="Si configuras varios cambios, se usa el primero que coincida. Usa Subir/Bajar para cambiar el orden." TextWrapping="Wrap" Foreground="#536C7C" Margin="0,10,0,8"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+            <TabItem Header="2 · Revisar resultados" x:Name="PreviewTab">
+                <Grid Margin="12"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <DockPanel Margin="0,0,0,8"><StackPanel Orientation="Horizontal" DockPanel.Dock="Right"><Button Content="Marcar cambios" Click="SelectAllClick"/><Button Content="Desmarcar todos" Click="SelectNoneClick"/></StackPanel><TextBlock Text="Solo se aplican las filas marcadas con estado «Por cambiar»." TextWrapping="Wrap" VerticalAlignment="Center"/></DockPanel>
+                    <DataGrid x:Name="PreviewGrid" Grid.Row="1" SelectionMode="Extended"><DataGrid.Columns>
+                        <DataGridCheckBoxColumn Header="Aplicar" Binding="{Binding Selected, UpdateSourceTrigger=PropertyChanged}" ElementStyle="{StaticResource PendingSelection}" EditingElementStyle="{StaticResource PendingSelection}" Width="60"/>
+                        <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="80" IsReadOnly="True"/>
+                        <DataGridTextColumn Header="Elemento" Binding="{Binding ElementName}" Width="140" IsReadOnly="True"/>
+                        <DataGridTextColumn Header="Habitación" Binding="{Binding RoomName}" Width="140" IsReadOnly="True"/>
+                        <DataGridTextColumn Header="Origen" Binding="{Binding Source}" Width="200" IsReadOnly="True"/>
+                        <DataGridTextColumn Header="Regla" Binding="{Binding Rule}" Width="140" IsReadOnly="True"/>
+                        <DataGridTextColumn Header="Destino" Binding="{Binding Destination}" Width="200" IsReadOnly="True"/>
+                        <DataGridTextColumn Header="Estado" Binding="{Binding Status}" Width="110" IsReadOnly="True"/>
+                        <DataGridTextColumn Header="Motivo" Binding="{Binding Reason}" Width="320" IsReadOnly="True"/>
+                    </DataGrid.Columns></DataGrid>
+                </Grid>
+            </TabItem>
+        </TabControl>
+        <TextBlock x:Name="StatusText" Grid.Row="3" Text="Elige la familia y el tipo actuales, el reemplazo y pulsa Revisar cambios." Margin="3,12,3,8" TextWrapping="Wrap"/>
+        <DockPanel Grid.Row="4"><StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button Content="Cerrar" IsCancel="True"/><Button Content="Revisar cambios →" Click="PreviewClick"/><Button x:Name="ApplyButton" Content="Aplicar cambios marcados…" Click="ApplyClick" IsEnabled="False" Background="#176C9A" Foreground="White" FontWeight="SemiBold"/></StackPanel></DockPanel>
+    </Grid>
+</Window>

@@ -1,0 +1,58 @@
+<Window x:Class="Kebimsky.TitleBlocks.Views.TargetPickerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Kebimsky · Cambiar membrete" Width="820" Height="700" MinWidth="680" MinHeight="640"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        FontFamily="Segoe UI" FontSize="13" Background="#F7F8FA">
+    <Window.Resources>
+        <Style TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="16,8" />
+            <Setter Property="MinHeight" Value="36" />
+        </Style>
+    </Window.Resources>
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Text="Cambiar membrete" FontSize="24" FontWeight="SemiBold" Foreground="#17324D" />
+            <TextBlock Text="Conservar las casillas de Conjunto y Datos" Margin="0,5,0,18" Foreground="#4A5868" />
+        </StackPanel>
+        <Border Grid.Row="1" Background="White" BorderBrush="#DCE2E9" BorderThickness="1" Padding="14" CornerRadius="4">
+            <StackPanel>
+                <TextBlock Text="PLANO" FontSize="11" FontWeight="SemiBold" Foreground="#687789" />
+                <TextBlock Text="{Binding SheetDescription}" Margin="0,3,0,10" />
+                <TextBlock Text="MEMBRETE ACTUAL" FontSize="11" FontWeight="SemiBold" Foreground="#687789" />
+                <TextBlock Text="{Binding SourceDescription}" Margin="0,3,0,10" />
+                <TextBlock Text="{Binding ScopeDescription}" FontWeight="SemiBold" Foreground="#17324D" />
+            </StackPanel>
+        </Border>
+        <StackPanel Grid.Row="2" Margin="0,18,0,8">
+            <TextBlock Text="Buscar familia o tipo destino" FontWeight="SemiBold" Margin="0,0,0,7" />
+            <TextBox x:Name="SearchBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                     Padding="9,7" ToolTip="Buscar por familia o tipo" />
+        </StackPanel>
+        <ListBox Grid.Row="3" ItemsSource="{Binding Targets}" SelectedItem="{Binding SelectedTarget, Mode=TwoWay}"
+                 DisplayMemberPath="DisplayName" Padding="4" BorderBrush="#CCD5DF"
+                 ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+        <StackPanel Grid.Row="4" Margin="0,14,0,16">
+            <TextBlock Text="DESTINO SELECCIONADO" FontSize="11" Foreground="#687789" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding DestinationDescription}" FontWeight="SemiBold" Margin="0,4,0,8" />
+            <TextBlock Text="Se creará un respaldo y se comprobarán todas las casillas, incluidas las desmarcadas. Si algún campo requerido no se conserva, se revertirá el cambio."
+                       Foreground="#4A5868" FontSize="12" />
+        </StackPanel>
+        <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Cancelar" IsCancel="True" Margin="0,0,10,0" />
+            <Button Content="Cambiar y conservar datos" IsEnabled="{Binding CanSubmit}" IsDefault="True"
+                    Click="ChangeClick" Background="#173F68" Foreground="White" />
+        </StackPanel>
+    </Grid>
+</Window>

@@ -72,7 +72,7 @@
         </DataTemplate>
         <DataTemplate DataType="{x:Type vm:ConditionEditor}">
             <WrapPanel Margin="0,4">
-                <ComboBox Width="255" ItemsSource="{Binding Parameters}" SelectedItem="{Binding Parameter}" DisplayMemberPath="Label" ToolTip="Parámetro de la condición"/>
+                <ComboBox Width="255" ItemsSource="{Binding Parameters}" SelectedItem="{Binding Parameter}" IsSynchronizedWithCurrentItem="False" DisplayMemberPath="Label" ToolTip="Parámetro de la condición"/>
                 <ComboBox Width="135" Margin="5,0" ItemsSource="{Binding Operators}" SelectedValuePath="Value" SelectedValue="{Binding Operator}" DisplayMemberPath="Label"/>
                 <TextBox Width="140" Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" ToolTip="Valor de comparación; números con punto decimal. Sin valor / Tiene valor / No existe no necesitan valor."/>
                 <CheckBox Content="Aa" IsChecked="{Binding CaseSensitive}" Margin="8,0" VerticalAlignment="Center" ToolTip="Distinguir mayúsculas de minúsculas"/>
@@ -176,7 +176,12 @@
                                 </StackPanel>
                             </Grid>
                         </Grid>
-                        <TextBlock Grid.Row="1" Text="5. Filtros condicionales" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,4"/>
+                        <WrapPanel Grid.Row="1" Margin="0,8,0,4">
+                            <TextBlock Text="5. Filtros condicionales" FontSize="16" FontWeight="SemiBold" Margin="0,0,14,0"/>
+                            <CheckBox Content="Mostrar solo parámetros del modelo activo" VerticalAlignment="Center"
+                                      IsChecked="{Binding OnlyHostFilterParameters}" IsEnabled="{Binding CatalogReady}"
+                                      ToolTip="Limita los parámetros que puede elegir para las condiciones. Conserva las condiciones existentes. Desmarque para elegir parámetros exclusivos de vínculos."/>
+                        </WrapPanel>
                         <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" IsEnabled="{Binding CatalogReady}">
                             <ContentControl Content="{Binding Filters}"/>
                         </ScrollViewer>

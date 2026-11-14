@@ -1,5 +1,31 @@
 # Comprobaciones de Kebimsky y entregas anteriores
 
+## Integración de membretes — 14 de noviembre de 2026
+
+La versión `0.1.0-preview.13` incorpora **Kebimsky → Planos → Cambiar membrete**, a partir del código original de MembretesHAL. Se adaptaron los IDs a 64 bits y la lectura de grupos a `GetGroupTypeId`. Mantiene la transferencia exclusiva de casillas Sí/No de Conjunto/Datos, respaldo previo y verificación antes/después del commit con reversión.
+
+- Compilaciones finales Release.R23 y Release.R25: cero errores y cero advertencias.
+- 30 comprobaciones de interfaz/respaldo aprobadas: incluye cinco nuevas para búsqueda, bloqueo sin destino, IDs de 64 bits y casillas marcadas/desmarcadas en JSON. Capturas normales y mínimas revisadas en `artifacts/element-tools-ui-v13`.
+- Instalación por usuario para 2023/2025 con versiones anteriores respaldadas. Inventario y verificación en `artifacts/installation-preview.13.json`.
+- No se inició Revit ni se ejecutó una transferencia real con la DLL integrada. Las pruebas históricas del motor original para 2023 no equivalen a validar la nueva integración en ambos años.
+
+Uso y límites en [MEMBRETES.md](MEMBRETES.md).
+## Interfaz simplificada — 14 de noviembre de 2026
+
+`0.1.0-preview.12`: origen y reemplazo visibles en paralelo, condiciones opcionales plegadas (se abren al cargar condiciones existentes), tipos filtrados por familia, resumen legible y motivos de cero cambios. Pasaron 25 comprobaciones de interfaz con servicio simulado, incluidas selección de tipos, resumen y diagnóstico de cero cambios. Se revisaron capturas normales y mínimas en `artifacts/element-tools-ui-v12`. La compilación e instalación para 2023/2025 se registran en `artifacts/installation-preview.12.json`; la ejecución funcional de los cambios dentro de Revit sigue pendiente.
+## Ampliación Elementos — 14 de noviembre de 2026
+
+Las comprobaciones siguientes corresponden a las dos herramientas nuevas **Cambiar familia / tipo** y **Limpiar etiquetas ?**, integradas en Kebimsky:
+
+- **Revit 2023 / `Release.R23`:** compilación completada con cero errores y cero advertencias.
+- **Revit 2025 / `Release.R25`:** compilación completada con cero errores y cero advertencias, usando la API instalada 25.4.41.14.
+- **Núcleo:** 60/60 pruebas aprobadas en `net48` y 60/60 en `net8.0`. Se incluyen diez pruebas nuevas de origen, prioridad, inclusiones Y/O, exclusiones, valores ausentes, normalización Unicode, interrogantes y archivos JSON estrictos.
+- **Interfaz:** 21 verificaciones aprobadas mediante `tools/ElementToolsUiSmoke`, con las ventanas XAML reales y un servicio simulado. Se verificaron valores iniciales, generación de vista previa, selección, lectura del texto de controles editables e invalidación por cambios de alcance, condiciones y destino. No hubo errores de binding WPF. Las capturas normales y mínimas de `artifacts/element-tools-ui` se inspeccionaron visualmente.
+- **Revit 2027:** no se compiló ni se probó esta ampliación para R27.
+- **Integración funcional:** no se ejecutaron estas herramientas dentro de Revit ni se modificaron modelos. Queda pendiente validar cambios y borrados sobre una copia de un proyecto, incluidos vínculos, dependientes, grupos, elementos fijados y restricciones de colaboración.
+
+La versión `0.1.0-preview.11` se recompiló e instaló por usuario para Revit 2023 y 2025 el 14 de noviembre de 2026. Ambas compilaciones finalizaron sin errores ni advertencias. Se verificaron los hashes SHA-256 de los 13 archivos instalados para 2023 y los 7 para 2025, la ruta de cada manifiesto y un único registro del AddInId por año. El informe está en `artifacts/installation-preview.11.json`. Se conservan las carpetas de DLL anteriores; el manifiesto antiguo RevitCsvBridge de 2023 se desactivó con respaldo y el de Kebimsky 2025 se reemplazó con respaldo. No se inició Revit ni se generó un MSI. La prueba funcional dentro de Revit sigue pendiente. Consulte [ELEMENTOS.md](ELEMENTOS.md) para uso, alcance y configuración de ejemplo. Los informes históricos siguientes corresponden a entregas anteriores.
+
 ## Kebimsky preview.9 para Revit 2025 — 07/11/2026
 
 - Se compiló y empaquetó la versión renombrada `0.1.0-preview.9`, con MSI `0.1.9`, para Revit 2025. Se generaron la DLL, el ZIP y el MSI por usuario; se instaló manualmente mediante `Install.ps1` para el usuario actual.

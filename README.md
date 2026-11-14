@@ -1,5 +1,32 @@
 # Kebimsky
 
+## Entrega actual: 0.1.0-preview.13
+
+Código de las cuatro herramientas integradas en `Kebimsky.dll`:
+
+| Panel | Herramienta | Guía |
+| --- | --- | --- |
+| Intercambio de datos | Parámetros CSV | Instrucciones más abajo |
+| Elementos | Cambiar familia / tipo con reglas e importar/exportar configuración | [ELEMENTOS.md](ELEMENTOS.md) |
+| Elementos | Limpiar etiquetas de habitaciones con interrogantes | [ELEMENTOS.md](ELEMENTOS.md) |
+| Planos | Cambiar membrete conservando casillas de Conjunto y Datos | [MEMBRETES.md](MEMBRETES.md) |
+
+Esta entrega se compiló e instaló por usuario para **Revit 2023 y 2025**. La ejecución de las herramientas nuevas sobre un modelo real sigue pendiente. Se conservan las configuraciones de 2027 en el proyecto, pero esta ampliación no se compiló ni validó para ese año. Consulte [TESTING.md](TESTING.md).
+
+El código incluye el núcleo independiente de Revit, las ventanas WPF, las pruebas, el ejemplo `configs/Cambio-CSRT.json` y los scripts de compilación, instalación y generación de MSI. Las DLL generadas, instaladores e informes locales se excluyen del control de versiones.
+
+Para verificar las ventanas nuevas y el respaldo de membretes sin abrir Revit:
+
+```powershell
+dotnet run --project tools/ElementToolsUiSmoke/ElementToolsUiSmoke.csproj -c Release -- artifacts/element-tools-ui
+```
+
+Esta comprobación usa las ventanas reales con datos simulados y no modifica modelos. Las instrucciones de compilación para cada año y la generación de MSI se encuentran más abajo. Las secciones de entregas anteriores describen su propio estado histórico.
+
+La herramienta **Kebimsky → Planos → Cambiar membrete** conserva las casillas Sí/No de Conjunto y Datos al cambiar la familia/tipo de un membrete. Consulte [MEMBRETES.md](MEMBRETES.md).
+
+La ampliación del panel **Elementos** incorpora **Cambiar familia / tipo** mediante reglas con configuración JSON importable/exportable y **Limpiar etiquetas ?** de habitaciones en la vista activa. Consulte [ELEMENTOS.md](ELEMENTOS.md) y la [configuración de ejemplo CSRT](configs/Cambio-CSRT.json). Estos dos botones son adicionales a **Parámetros CSV**; las entregas históricas descritas más abajo no incluyen esta ampliación.
+
 Complemento con configuraciones para **Revit 2023, 2025 y 2027**, generado con **Nice3point.Revit.Templates 6.3.2**. Su primera herramienta, **Parámetros CSV**, exporta parámetros a CSV UTF-8, permite revisar cambios antes de importarlos y guarda configuraciones reutilizables en JSON. Kebimsky es el nombre de la colección para incorporar otras utilidades de Revit. No utiliza Excel, Office ni automatización de hojas de cálculo.
 
 Kebimsky `0.1.0-preview.9` se compiló y empaquetó para Revit 2025. Se instaló manualmente para el usuario actual; su ejecución dentro de Revit sigue pendiente. Las entregas `RevitCsvBridge` citadas más abajo son anteriores al cambio de nombre.

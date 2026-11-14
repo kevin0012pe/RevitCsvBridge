@@ -4,6 +4,16 @@ using Newtonsoft.Json;
 // Dependency-light regression runner: exits nonzero for any failed assertion.
 var tests = new (string Name, Action Run)[]
 {
+    ("Type rules preserve order, exclusions fall through and no match preserves", ElementToolsTests.OrderedRules),
+    ("Type rules enforce source family/type and unconditional mappings avoid field reads", ElementToolsTests.OriginAndUnconditional),
+    ("Type rules implement any/all inclusion and exclusion veto", ElementToolsTests.IncludesAndExcludes),
+    ("Type rules distinguish missing fields from empty values", ElementToolsTests.MissingVsEmpty),
+    ("Type rules normalize NFC, whitespace and case while preserving accents", ElementToolsTests.UnicodeAndWhitespace),
+    ("Room tag question mark detection distinguishes pure and mixed text", ElementToolsTests.QuestionMarkDetection),
+    ("Type rule configurations round trip all fields and preserve order", ElementToolsTests.ConfigRoundTrip),
+    ("Type rule configurations reject invalid identities, enums, nulls and resource limits", ElementToolsTests.ConfigValidation),
+    ("Type rule JSON rejects missing, unknown, duplicate, malformed and oversized data", ElementToolsTests.MalformedConfigFiles),
+    ("Invalid type rule save preserves the existing configuration", ElementToolsTests.InvalidSavePreservesFile),
     ("CSV quoted delimiter, multiline, quotes, Unicode and whitespace round trip", CsvRoundTrip),
     ("CSV BOM, LF, trailing empty fields and final newline", CsvVariants),
     ("CSV malformed quotes rejected", CsvInvalid),

@@ -90,6 +90,7 @@ internal static class Program
             Check(!vm.CanApply && vm.Changes.Count == 0 && vm.Issues.Count == 0, "File change invalidates preview");
             window.Close();
             CheckSourceSelection(output);
+            CheckHostFilterParameterSelection(output);
             CheckSourceUnitsAndColumnPreset(output);
             Check(string.IsNullOrWhiteSpace(trace.ToString()), "WPF binding errors: " + trace);
             File.WriteAllText(Path.Combine(output, "ui-check.txt"), "PASS: export preview, host/link source selection, unloaded source disabled, source/category refresh and invalidation, combined per-source preview and link-only preview, cross-document UniqueId isolation, source-specific numeric units and magnitudes, column-only preset adapting to source units, CSV import preview, policy invalidation, validation switch default/binding/invalidation, stale model validation on/off/on, current old value and apply-time expectations, file invalidation, WPF binding trace. Normal and minimum-size screenshots saved. No Revit API calls.\n", Encoding.UTF8);
@@ -159,6 +160,10 @@ internal static class Program
             "A linked source can be selected without the host");
         linkedVm.Categories[0].IsSelected = true;
         linkedVm.AnalyzeCommand.Execute(null);
+        linkedVm.OnlyHostFilterParameters = true;
+        Check(!linkedVm.Filters.AddConditionCommand.CanExecute(null), "No host filter parameters are offered for link-only analysis");
+        linkedVm.OnlyHostFilterParameters = false;
+        Check(linkedVm.Filters.AddConditionCommand.CanExecute(null), "Unchecking restores filter choices for link-only analysis");
         foreach (var parameter in linkedVm.Parameters) parameter.IsSelected = true;
         linkedVm.AddColumnsCommand.Execute(null);
         linkedVm.PresetName = "Muros · Solo vínculo";
@@ -172,6 +177,50 @@ internal static class Program
         Render(linkedContent, Path.Combine(output, "exportar-solo-vinculo.png"));
         Render(linkedContent, Path.Combine(output, "exportar-solo-vinculo-minimo.png"), (int)linkedWindow.MinWidth - 36, (int)linkedWindow.MinHeight - 70);
         linkedWindow.Close();
+    }
+    private static void CheckHostFilterParameterSelection(string output)
+    {
+        var gateway = new DemoGateway();
+        var linkedElement = gateway.LinkedSnapshot.Elements.Single();
+        linkedElement.Parameters.Add(new ParameterValue
+        {
+            Definition = new ParameterDefinition { Key = "project:disciplina-vinculo", Name = "Disciplina del vínculo", Kind = ValueKind.Text },
+            OwnerUniqueId = linkedElement.UniqueId, HasValue = true, RawValue = "Arquitectura", ExportValue = "Arquitectura"
+        });
+        var vm = new RevitCsvBridgeViewModel(gateway, Path.Combine(output, "presets"));
+        vm.SelectAllSourcesCommand.Execute(null);
+        vm.SelectAllCategoriesCommand.Execute(null);
+        vm.AnalyzeCommand.Execute(null);
+        var linked = vm.Parameters.Single(parameter => parameter.Definition.Key == "project:disciplina-vinculo");
+        var shared = vm.Parameters.Single(parameter => parameter.Definition.Name == "Sector");
+        var existing = vm.Filters.AddCondition(linked);
+        existing.Value = "Arquitectura";
+        var nested = vm.Filters.AddGroup();
+        var condition = nested.AddCondition(shared);
+        var window = new RevitCsvBridgeView(vm);
+        var content = (FrameworkElement)window.Content;
+        Render(content, Path.Combine(output, "exportar-filtros-modelos.png"));
+        var hostOnly = Find<CheckBox>(content, checkbox =>
+            BindingOperations.GetBinding(checkbox, CheckBox.IsCheckedProperty)?.Path.Path == nameof(vm.OnlyHostFilterParameters));
+        var choices = Find<ComboBox>(content, combo => combo.DataContext == condition && combo.SelectedItem == shared);
+        Check(hostOnly?.IsChecked == false && choices?.Items.Contains(linked) == true, "All parameter choices are initially available in the filter editor");
+        hostOnly!.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        Check(vm.OnlyHostFilterParameters && choices!.Items.Contains(shared) && !choices.Items.Contains(linked) &&
+            vm.ParameterView.Contains(linked) && vm.Sources.Count(source => source.IsSelected) == 2,
+            "The checkbox hides link-only filter choices in nested groups while preserving shared parameters, columns and sources");
+        var existingChoices = Find<ComboBox>(content, combo => combo.DataContext == existing && combo.SelectedItem == linked);
+        Check(existingChoices != null && existing.Parameter == linked && existing.Value == "Arquitectura",
+            "Toggling the checkbox preserves a configured linked filter condition");
+        existingChoices!.SetCurrentValue(ComboBox.SelectedItemProperty, shared);
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Render);
+        Check(existing.Parameter == shared && !existingChoices.Items.Contains(linked), "Replacing a linked filter removes it from the restricted choices");
+        Check(nested.AddCondition().Parameters.Cast<ParameterChoice>().All(parameter => parameter != linked),
+            "New conditions inherit the host-only choices");
+        Render(content, Path.Combine(output, "exportar-filtros-modelo-activo.png"), (int)window.MinWidth - 36, (int)window.MinHeight - 70);
+        hostOnly.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+        Check(!vm.OnlyHostFilterParameters && choices!.Items.Contains(linked) && choices.SelectedItem == shared,
+            "Unchecking restores linked choices and preserves the current selection");
+        window.Close();
     }
     private static void CheckSourceUnitsAndColumnPreset(string output)
     {

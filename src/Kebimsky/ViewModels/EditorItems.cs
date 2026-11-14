@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RevitCsvBridge.Core;
@@ -33,11 +35,12 @@ public sealed class CategoryChoice : ObservableObject
 public sealed class ParameterChoice : ObservableObject
 {
     private bool _isSelected;
-    public ParameterChoice(ParameterDefinition definition, string sourceNames = "", bool distinguishSource = false)
-    { Definition = definition; SourceNames = sourceNames; DistinguishSource = distinguishSource; }
+    public ParameterChoice(ParameterDefinition definition, string sourceNames, bool distinguishSource, bool isAvailableInHost)
+    { Definition = definition; SourceNames = sourceNames; DistinguishSource = distinguishSource; IsAvailableInHost = isAvailableInHost; }
     public ParameterDefinition Definition { get; }
     public string SourceNames { get; }
     public bool DistinguishSource { get; }
+    public bool IsAvailableInHost { get; }
     public string Label => Definition.Name + (Definition.Scope == ParameterScope.Type ? " [Tipo]" : " [Instancia]") +
         (string.IsNullOrEmpty(Definition.UnitLabel) ? "" : " · " + Definition.UnitLabel) + (DistinguishSource ? " — " + SourceNames : "");
     public string Detail => Definition.Kind + (string.IsNullOrEmpty(Definition.UnitLabel) ? "" : " · " + Definition.UnitLabel) + " · " + Definition.Key +
@@ -80,14 +83,34 @@ public sealed class ConditionEditor : FilterEditor
     private bool _caseSensitive;
     private double _numericTolerance = 0.000000001;
     private readonly Action _changed;
-    public ConditionEditor(ObservableCollection<ParameterChoice> parameters, Action remove, Action changed)
+    internal ConditionEditor(List<ParameterChoice> parameters, bool onlyHost, ParameterChoice? selected, Action remove, Action changed)
     {
-        Parameters = parameters; _changed = changed;
+        Parameters = new ListCollectionView(parameters);
+        _changed = changed;
         RemoveCommand = new RelayCommand(remove);
-        _parameter = parameters.FirstOrDefault();
+        _parameter = selected ?? parameters.FirstOrDefault(choice => !onlyHost || choice.IsAvailableInHost);
+        SetHostParametersOnly(onlyHost);
     }
-    public ObservableCollection<ParameterChoice> Parameters { get; }
-    public ParameterChoice? Parameter { get => _parameter; set { if (SetProperty(ref _parameter, value)) { _changed(); OnPropertyChanged(nameof(IsNumber)); } } }
+    public ListCollectionView Parameters { get; }
+    public ParameterChoice? Parameter
+    {
+        get => _parameter;
+        set
+        {
+            bool hadLinkedSelection = _parameter?.IsAvailableInHost == false;
+            if (!SetProperty(ref _parameter, value)) return;
+            // Refresh after the ComboBox finishes changing its selection.
+            if (hadLinkedSelection && Parameters.Filter != null)
+                Parameters.Dispatcher.BeginInvoke(DispatcherPriority.DataBind, new Action(Parameters.Refresh));
+            _changed();
+            OnPropertyChanged(nameof(IsNumber));
+        }
+    }
+    internal void SetHostParametersOnly(bool onlyHost)
+    {
+        // Keep a saved or existing linked condition selectable until the user replaces it.
+        Parameters.Filter = onlyHost ? item => item is ParameterChoice choice && (choice.IsAvailableInHost || choice == Parameter) : null;
+    }
     public bool IsNumber => Parameter?.Definition.Kind == ValueKind.Number;
     public double NumericTolerance { get => _numericTolerance; set { if (SetProperty(ref _numericTolerance, value)) _changed(); } }
     public FilterOperator Operator { get => _operator; set { if (SetProperty(ref _operator, value)) _changed(); } }
@@ -113,33 +136,48 @@ public sealed class ConditionEditor : FilterEditor
 public sealed class GroupEditor : FilterEditor
 {
     private bool _matchAll = true;
-    private readonly ObservableCollection<ParameterChoice> _parameters;
+    private readonly List<ParameterChoice> _parameters;
     private readonly Action _changed;
     private readonly int _depth;
-    public GroupEditor(ObservableCollection<ParameterChoice> parameters, Action changed, int depth = 0, Action? remove = null)
+    private bool _onlyHost;
+    private readonly bool _hasHostParameters;
+    public GroupEditor(List<ParameterChoice> parameters, Action changed, bool onlyHost, int depth = 0, Action? remove = null)
     {
-        _parameters = parameters; _changed = changed; _depth = depth;
-        AddConditionCommand = new RelayCommand(() => AddCondition(), () => _depth < 8);
-        AddGroupCommand = new RelayCommand(() => AddGroup(), () => _depth < 7);
+        _parameters = parameters; _changed = changed; _depth = depth; _onlyHost = onlyHost;
+        _hasHostParameters = parameters.Any(choice => choice.IsAvailableInHost);
+        AddConditionCommand = new RelayCommand(() => AddCondition(), () => _depth < 8 && CanChooseParameter);
+        AddGroupCommand = new RelayCommand(() => AddGroup(), () => _depth < 7 && CanChooseParameter);
         RemoveCommand = new RelayCommand(() => remove?.Invoke(), () => IsNested);
         Children.CollectionChanged += (_, _) => _changed();
     }
     public ObservableCollection<FilterEditor> Children { get; } = new();
     public bool MatchAll { get => _matchAll; set { if (SetProperty(ref _matchAll, value)) _changed(); } }
     public bool IsNested => _depth > 0;
-    public ICommand AddConditionCommand { get; }
-    public ICommand AddGroupCommand { get; }
+    public IRelayCommand AddConditionCommand { get; }
+    public IRelayCommand AddGroupCommand { get; }
     public ICommand RemoveCommand { get; }
-    public ConditionEditor AddCondition()
+    private bool CanChooseParameter => !_onlyHost || _hasHostParameters;
+    internal void SetHostParametersOnly(bool onlyHost)
+    {
+        _onlyHost = onlyHost;
+        foreach (var child in Children)
+        {
+            if (child is ConditionEditor condition) condition.SetHostParametersOnly(onlyHost);
+            else if (child is GroupEditor group) group.SetHostParametersOnly(onlyHost);
+        }
+        AddConditionCommand.NotifyCanExecuteChanged();
+        AddGroupCommand.NotifyCanExecuteChanged();
+    }
+    public ConditionEditor AddCondition(ParameterChoice? selected = null)
     {
         ConditionEditor? child = null;
-        child = new ConditionEditor(_parameters, () => Children.Remove(child!), _changed);
+        child = new ConditionEditor(_parameters, _onlyHost, selected, () => Children.Remove(child!), _changed);
         Children.Add(child); return child;
     }
     public GroupEditor AddGroup()
     {
         GroupEditor? child = null;
-        child = new GroupEditor(_parameters, _changed, _depth + 1, () => Children.Remove(child!));
+        child = new GroupEditor(_parameters, _changed, _onlyHost, _depth + 1, () => Children.Remove(child!));
         Children.Add(child); return child;
     }
     public override FilterNode ToNode() => new() { MatchAll = MatchAll, Children = Children.Select(c => c.ToNode()).ToList() };

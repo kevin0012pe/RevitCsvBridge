@@ -1,0 +1,37 @@
+<Window x:Class="Kebimsky.Views.RoomTagCleanupWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Kebimsky · Limpiar etiquetas de habitaciones" Width="1120" Height="740"
+    MinWidth="880" MinHeight="580" WindowStartupLocation="CenterOwner"
+    FontFamily="Segoe UI" FontSize="13" Background="#F3F5F8" Foreground="#203344">
+    <Window.Resources>
+        <Style TargetType="Button"><Setter Property="Padding" Value="12,7"/><Setter Property="Margin" Value="3"/><Setter Property="MinHeight" Value="34"/><Setter Property="Cursor" Value="Hand"/></Style>
+        <Style TargetType="CheckBox"><Setter Property="Margin" Value="0,5,20,5"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+        <Style TargetType="DataGrid"><Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="CanUserAddRows" Value="False"/><Setter Property="CanUserDeleteRows" Value="False"/><Setter Property="GridLinesVisibility" Value="Horizontal"/><Setter Property="HeadersVisibility" Value="Column"/><Setter Property="RowBackground" Value="White"/><Setter Property="AlternatingRowBackground" Value="#F7F9FB"/><Setter Property="MinRowHeight" Value="30"/></Style>
+        <Style x:Key="PendingSelection" TargetType="CheckBox">
+            <Setter Property="IsEnabled" Value="False"/><Setter Property="IsHitTestVisible" Value="True"/><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0"/>
+            <Style.Triggers><DataTrigger Binding="{Binding Status}" Value="Por eliminar"><Setter Property="IsEnabled" Value="True"/></DataTrigger></Style.Triggers>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="18"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <StackPanel><TextBlock Text="Limpiar etiquetas de habitaciones" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="Solo se analizan las etiquetas de la vista activa. Revisa los motivos y marca las que quieres eliminar." Margin="0,6,0,14" TextWrapping="Wrap" Foreground="#536C7C"/></StackPanel>
+        <Border Grid.Row="1" Padding="14,9" Background="White" BorderBrush="#D9E1E8" BorderThickness="1" CornerRadius="5"><StackPanel>
+            <TextBlock Text="DETECTAR POR CUALQUIERA DE ESTOS MOTIVOS" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,5"/>
+            <WrapPanel><CheckBox x:Name="OnlyQuestionBox" Content="Texto formado solo por ?" IsChecked="True" Checked="OptionsChanged" Unchecked="OptionsChanged"/><CheckBox x:Name="ContainsQuestionBox" Content="Texto que contiene ? (por ejemplo: 101 ?)" Checked="OptionsChanged" Unchecked="OptionsChanged"/></WrapPanel>
+            <WrapPanel><CheckBox x:Name="OrphanedBox" Content="Etiquetas huérfanas" IsChecked="True" Checked="OptionsChanged" Unchecked="OptionsChanged"/><CheckBox x:Name="MissingRoomBox" Content="Sin habitación asociada" IsChecked="True" Checked="OptionsChanged" Unchecked="OptionsChanged"/></WrapPanel>
+            <TextBlock Text="Los vínculos descargados no se consideran habitaciones eliminadas. Las etiquetas fijadas o dentro de grupos se omiten. Estar fuera de la habitación no basta para borrar una etiqueta." TextWrapping="Wrap" Foreground="#536C7C" Margin="0,6,0,0"/>
+        </StackPanel></Border>
+        <DockPanel Grid.Row="2" Margin="0,9,0,8"><StackPanel Orientation="Horizontal" DockPanel.Dock="Right"><Button Content="Marcar detectadas" Click="SelectAllClick"/><Button Content="Desmarcar todas" Click="SelectNoneClick"/></StackPanel><TextBlock Text="Solo se eliminan las filas marcadas con estado «Por eliminar»." VerticalAlignment="Center" TextWrapping="Wrap"/></DockPanel>
+        <DataGrid x:Name="PreviewGrid" Grid.Row="3"><DataGrid.Columns>
+            <DataGridCheckBoxColumn Header="Eliminar" Binding="{Binding Selected, UpdateSourceTrigger=PropertyChanged}" ElementStyle="{StaticResource PendingSelection}" EditingElementStyle="{StaticResource PendingSelection}" Width="65"/>
+            <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="85" IsReadOnly="True"/>
+            <DataGridTextColumn Header="Texto de etiqueta" Binding="{Binding ElementName}" Width="170" IsReadOnly="True"/>
+            <DataGridTextColumn Header="Habitación" Binding="{Binding RoomName}" Width="160" IsReadOnly="True"/>
+            <DataGridTextColumn Header="Familia y tipo" Binding="{Binding Source}" Width="220" IsReadOnly="True"/>
+            <DataGridTextColumn Header="Estado" Binding="{Binding Status}" Width="120" IsReadOnly="True"/>
+            <DataGridTextColumn Header="Motivo" Binding="{Binding Reason}" Width="330" IsReadOnly="True"/>
+        </DataGrid.Columns></DataGrid>
+        <TextBlock x:Name="StatusText" Grid.Row="4" Text="Pulsa Analizar etiquetas para generar el diagnóstico sin modificar el modelo." Margin="3,12,3,8" TextWrapping="Wrap"/>
+        <DockPanel Grid.Row="5"><StackPanel Orientation="Horizontal" DockPanel.Dock="Right"><Button Content="Cerrar" IsCancel="True"/><Button Content="Analizar etiquetas" Click="PreviewClick"/><Button x:Name="ApplyButton" Content="Eliminar seleccionadas…" Click="ApplyClick" IsEnabled="False" Background="#A53E36" Foreground="White" FontWeight="SemiBold"/></StackPanel></DockPanel>
+    </Grid>
+</Window>

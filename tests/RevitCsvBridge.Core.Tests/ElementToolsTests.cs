@@ -1,0 +1,221 @@
+using Newtonsoft.Json.Linq;
+using RevitCsvBridge.Core;
+
+internal static class ElementToolsTests
+{
+    internal static void OrderedRules()
+    {
+        var specific = Rule("Accesible", "baño", "accesible");
+        var general = Rule("Baño", "baño");
+        var fallback = Rule("Resto");
+        var configuration = Config(specific, general, fallback);
+        Check(ReferenceEquals(TypeRuleEngine.SelectRule(configuration, "Origen", "2mm", _ => "Baño general"), specific));
+        Check(ReferenceEquals(TypeRuleEngine.SelectRule(configuration, "Origen", "2mm", _ => "Baño accesible"), general));
+        Check(ReferenceEquals(TypeRuleEngine.SelectRule(configuration, "Origen", "2mm", _ => "Almacén"), fallback));
+        specific.Enabled = false;
+        Check(ReferenceEquals(TypeRuleEngine.SelectRule(configuration, "Origen", "2mm", _ => "Baño"), general));
+        configuration.Rules.Remove(fallback);
+        Check(TypeRuleEngine.SelectRule(configuration, "Origen", "2mm", _ => "Almacén") == null);
+    }
+
+    internal static void OriginAndUnconditional()
+    {
+        var rule = Rule("Directa");
+        rule.SourceFamily = "CSRT_Habitaciongeneral";
+        rule.SourceType = "2mm";
+        var config = Config(rule);
+        Check(TypeRuleEngine.SelectRule(config, "Otra familia", "2mm", _ => throw new Exception("Unneeded field read")) == null);
+        Check(TypeRuleEngine.SelectRule(config, "CSRT_Habitaciongeneral", "3mm", _ => throw new Exception("Unneeded field read")) == null);
+        Check(ReferenceEquals(TypeRuleEngine.SelectRule(config, " csrt_habitaciongeneral ", " 2MM ",
+            _ => throw new Exception("Unconditional rule must not read fields")), rule));
+        rule.SourceType = "";
+        Check(TypeRuleEngine.Matches(rule, "CSRT_Habitaciongeneral", "Otro tipo", null));
+        rule.SourceFamily = "";
+        Check(TypeRuleEngine.Matches(rule, null, null, null));
+        rule.Enabled = false;
+        Check(!TypeRuleEngine.Matches(rule, null, null, null));
+    }
+
+    internal static void IncludesAndExcludes()
+    {
+        var rule = Rule("Prueba", "baño; accesible\nprimer piso", "personal; restringido");
+        Check(TypeRuleEngine.Matches(rule, "", "", "Baño público"));
+        Check(TypeRuleEngine.Matches(rule, "", "", "Vestíbulo accesible"));
+        Check(!TypeRuleEngine.Matches(rule, "", "", "Baño personal"));
+        Check(!TypeRuleEngine.Matches(rule, "", "", "Baño accesible restringido"));
+        rule.MatchAll = true;
+        Check(!TypeRuleEngine.Matches(rule, "", "", "Baño accesible"));
+        Check(TypeRuleEngine.Matches(rule, "", "", "Baño accesible - primer piso"));
+        rule.IncludeText = "baño,accesible";
+        Check(!TypeRuleEngine.Matches(rule, "", "", "Baño accesible"), "Comma must remain literal, not an implicit OR");
+        Check(TypeRuleEngine.Matches(rule, "", "", "Baño,accesible"));
+    }
+
+    internal static void MissingVsEmpty()
+    {
+        var rule = Rule("Solo exclusión", "", "privado");
+        Check(!TypeRuleEngine.Matches(rule, "", "", null), "Missing fields must not match exclusion-only rules");
+        Check(TypeRuleEngine.Matches(rule, "", "", ""));
+        Check(TypeRuleEngine.Matches(rule, "", "", "Público"));
+        Check(!TypeRuleEngine.Matches(rule, "", "", "Privado"));
+        rule.IncludeText = "baño";
+        Check(!TypeRuleEngine.Matches(rule, "", "", ""));
+        Check(!TypeRuleEngine.Matches(rule, "", "", null));
+        rule.IncludeText = "";
+        rule.ExcludeText = " ; \r\n ; ";
+        Check(TypeRuleEngine.Matches(rule, "", "", null));
+    }
+
+    internal static void UnicodeAndWhitespace()
+    {
+        Check(TypeRuleEngine.Normalize("  Habitación\t  estándar\r\n ") == "HABITACIÓN ESTÁNDAR");
+        Check(TypeRuleEngine.Normalize("ban\u0303o") == "BAÑO");
+        var rule = Rule("NFC", "BAÑO\u00a0\u00a0ACCESIBLE");
+        Check(TypeRuleEngine.Matches(rule, "", "", "ban\u0303o  accesible"));
+        Check(!TypeRuleEngine.Matches(rule, "", "", "bano accesible"), "Accents are preserved");
+        Check(TypeRuleEngine.Normalize(null) == "");
+    }
+
+    internal static void QuestionMarkDetection()
+    {
+        foreach (var text in new[] { "?", " ?? \r\n?", "\u00a0?\u00a0" })
+        {
+            Check(RoomTagText.IsOnlyQuestionMarks(text));
+            Check(RoomTagText.ContainsQuestionMark(text));
+        }
+        foreach (var text in new[] { null, "", " \t\r\n", "Habitación", "¿" })
+        {
+            Check(!RoomTagText.IsOnlyQuestionMarks(text));
+            Check(!RoomTagText.ContainsQuestionMark(text));
+        }
+        foreach (var text in new[] { "101 ?", "Nombre?", "¿?" })
+        {
+            Check(!RoomTagText.IsOnlyQuestionMarks(text));
+            Check(RoomTagText.ContainsQuestionMark(text));
+        }
+        var defaults = new RoomTagCleanupOptions();
+        Check(defaults.OnlyQuestionMarks && !defaults.ContainsQuestionMark && defaults.Orphaned && defaults.MissingRoom);
+    }
+
+    internal static void ConfigRoundTrip()
+    {
+        WithPath(path =>
+        {
+            var rule = Rule("Público", "baño; hall\nvestíbulo", "personal");
+            rule.Field = RuleField.InstanceParameter;
+            rule.ParameterName = "Departamento";
+            rule.MatchAll = true;
+            rule.SourceFamily = "CSRT_Habitaciongeneral";
+            rule.SourceType = "2mm";
+            rule.TargetFamily = "CSRT_HabitacionStandar";
+            rule.TargetType = "2.5mm";
+            var config = Config(rule, Rule("Alternativa"));
+            config.Scope = ElementToolScope.Selection;
+            TypeChangeStore.Save(path, config);
+            var read = TypeChangeStore.Load(path);
+            Check(read.Format == "kebimsky.type-rules" && read.Version == 1 && read.Scope == ElementToolScope.Selection);
+            Check(read.Rules.Count == 2 && read.Rules[0].IncludeText == rule.IncludeText && read.Rules[0].ExcludeText == rule.ExcludeText);
+            Check(read.Rules[0].SourceFamily == rule.SourceFamily && read.Rules[0].SourceType == "2mm");
+            Check(read.Rules[0].TargetFamily == rule.TargetFamily && read.Rules[0].TargetType == "2.5mm");
+            Check(read.Rules[0].Field == RuleField.InstanceParameter && read.Rules[0].ParameterName == "Departamento" && read.Rules[0].MatchAll);
+            config.Rules.Clear();
+            TypeChangeStore.Save(path, config);
+            Check(TypeChangeStore.Load(path).Rules.Count == 0);
+        });
+    }
+
+    internal static void ConfigValidation()
+    {
+        Throws<FormatException>(() => TypeChangeStore.Validate(null));
+        Action<Action<TypeChangeConfiguration>> reject = mutate =>
+        {
+            var config = Config(Rule("Válida"));
+            mutate(config);
+            Throws<FormatException>(() => TypeChangeStore.Validate(config));
+        };
+        reject(c => c.Format = "another-tool");
+        reject(c => c.Version = 2);
+        reject(c => c.Scope = (ElementToolScope)99);
+        reject(c => c.Rules = null);
+        reject(c => c.Rules.Add(null));
+        reject(c => c.Rules[0].Field = (RuleField)99);
+        reject(c => c.Rules[0].Name = null);
+        reject(c => c.Rules[0].SourceFamily = null);
+        reject(c => c.Rules[0].TargetFamily = " ");
+        reject(c => c.Rules[0].TargetType = "");
+        reject(c => c.Rules[0].IncludeText = null);
+        reject(c => c.Rules[0].ExcludeText = "\0");
+        reject(c => c.Rules[0].TargetType = new string('a', 1025));
+        reject(c => c.Rules[0].IncludeText = new string('a', 16385));
+        reject(c => c.Rules[0].IncludeText = string.Join(";", Enumerable.Repeat("x", 257)));
+        reject(c => c.Rules = Enumerable.Range(0, 257).Select(i => Rule("R" + i)).ToList());
+        reject(c => { c.Rules[0].Field = RuleField.TypeParameter; c.Rules[0].IncludeText = "x"; c.Rules[0].ParameterName = " "; });
+        var unconditional = Config(Rule("Sin campo"));
+        unconditional.Rules[0].Field = RuleField.TypeParameter;
+        TypeChangeStore.Validate(unconditional);
+    }
+
+    internal static void MalformedConfigFiles()
+    {
+        WithPath(path =>
+        {
+            TypeChangeStore.Save(path, Config(Rule("Válida")));
+            string original = File.ReadAllText(path);
+            Action<Action<JObject>> reject = mutate =>
+            {
+                var json = JObject.Parse(original);
+                mutate(json);
+                File.WriteAllText(path, json.ToString());
+                Throws<FormatException>(() => TypeChangeStore.Load(path));
+            };
+            reject(j => j.Remove("Format"));
+            reject(j => j["Version"] = 42);
+            reject(j => j["Scope"] = "UnknownScope");
+            reject(j => j["Rules"] = JValue.CreateNull());
+            reject(j => j["Unexpected"] = true);
+            reject(j => ((JObject)j["Rules"][0]).Remove("Enabled"));
+            reject(j => j["Rules"][0]["Enabled"] = JValue.CreateNull());
+            reject(j => j["Rules"][0]["SourceType"] = JValue.CreateNull());
+            reject(j => j["Rules"][0]["Unexpected"] = 1);
+            foreach (var text in new[] { "{", "null", original + "{}", original.Replace("\"Version\": 1", "\"Version\": 1, \"Version\": 1") })
+            {
+                File.WriteAllText(path, text);
+                Throws<FormatException>(() => TypeChangeStore.Load(path));
+            }
+            File.WriteAllText(path, new string(' ', checked((int)TypeChangeStore.MaxBytes + 1)));
+            Throws<FormatException>(() => TypeChangeStore.Load(path));
+        });
+    }
+
+    internal static void InvalidSavePreservesFile()
+    {
+        WithPath(path =>
+        {
+            var config = Config(Rule("Conservar"));
+            TypeChangeStore.Save(path, config);
+            string original = File.ReadAllText(path);
+            config.Rules[0].TargetType = "";
+            Throws<FormatException>(() => TypeChangeStore.Save(path, config));
+            Check(File.ReadAllText(path) == original);
+            Check(TypeChangeStore.Load(path).Rules[0].Name == "Conservar");
+        });
+    }
+
+    private static TypeChangeRule Rule(string name, string include = "", string exclude = "") => new TypeChangeRule
+    {
+        Name = name, TargetFamily = "Destino", TargetType = "2.5mm", IncludeText = include, ExcludeText = exclude
+    };
+    private static TypeChangeConfiguration Config(params TypeChangeRule[] rules) => new TypeChangeConfiguration { Rules = rules.ToList() };
+    private static void Check(bool value, string message = "Assertion failed") { if (!value) throw new Exception(message); }
+    private static void Throws<T>(Action action) where T : Exception
+    {
+        try { action(); } catch (T) { return; }
+        throw new Exception("Expected " + typeof(T).Name);
+    }
+    private static void WithPath(Action<string> action)
+    {
+        string path = Path.Combine(Path.GetTempPath(), "kebimsky-rules-" + Guid.NewGuid().ToString("N") + ".json");
+        try { action(path); }
+        finally { if (File.Exists(path)) File.Delete(path); }
+    }
+}

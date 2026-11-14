@@ -32,6 +32,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     private bool _suppressSourceEvents;
     private bool _sourcesInitialized;
     private bool _catalogReady;
+    private bool _onlyHostFilterParameters;
     private bool _clearEmptyText;
     private bool _validateModelChanges = true;
     private string _search = "";
@@ -53,7 +54,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     {
         _gateway = gateway ?? throw new ArgumentNullException(nameof(gateway));
         _presetFolder = presetFolder ?? ResolvePresetFolder();
-        _filters = new GroupEditor(Parameters, InvalidateExportPreview);
+        _filters = CreateFilterEditor();
         ParameterView = CollectionViewSource.GetDefaultView(Parameters);
         ParameterView.Filter = item => item is ParameterChoice choice &&
             (Search.Length == 0 || choice.Label.IndexOf(Search, StringComparison.CurrentCultureIgnoreCase) >= 0 || choice.Detail.IndexOf(Search, StringComparison.OrdinalIgnoreCase) >= 0);
@@ -97,6 +98,11 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     public bool ClearEmptyText { get => _clearEmptyText; set { if (SetProperty(ref _clearEmptyText, value)) InvalidateImport("Cambió la política de celdas vacías. Genere nuevamente la vista previa."); } }
     public bool ValidateModelChanges { get => _validateModelChanges; set { if (SetProperty(ref _validateModelChanges, value)) InvalidateImport("Cambió la validación desde la exportación. Genere nuevamente la vista previa."); } }
     public bool CatalogReady { get => _catalogReady; private set { if (SetProperty(ref _catalogReady, value)) RefreshCommands(); } }
+    public bool OnlyHostFilterParameters
+    {
+        get => _onlyHostFilterParameters;
+        set { if (SetProperty(ref _onlyHostFilterParameters, value)) Filters.SetHostParametersOnly(value); }
+    }
     public GroupEditor Filters { get => _filters; private set => SetProperty(ref _filters, value); }
     public string Status { get => _status; private set => SetProperty(ref _status, value); }
     public string ImportPath { get => _importPath; set { if (SetProperty(ref _importPath, value ?? "")) { InvalidateImport("Archivo cambiado. Genere la vista previa antes de aplicar."); RefreshCommands(); } } }
@@ -205,7 +211,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         CatalogReady = false; _snapshots = null;
         var snapshots = _gateway.CaptureSources(SelectedSourceIds(), keys);
         var definitions = snapshots.SelectMany(s => s.Snapshot.Elements.SelectMany(e => e.Parameters)
-            .Select(p => new { Definition = p.Definition, SourceName = s.Source.Name }))
+            .Select(p => new { Definition = p.Definition, SourceName = s.Source.Name, s.Source.IsHost }))
             .GroupBy(p => p.Definition.Identity, StringComparer.Ordinal)
             .OrderBy(g => g.First().Definition.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(g => g.First().Definition.Scope).ToList();
         Parameters.Clear();
@@ -215,12 +221,14 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
             if (group.Any(p => p.Definition.Kind != definition.Kind || p.Definition.SpecId != definition.SpecId))
                 throw new FormatException("El parámetro «" + definition.Name + "» tiene tipos de datos diferentes entre archivos. Exporte esos archivos por separado.");
             bool ambiguousName = definitions.Count(g => g.First().Definition.Name == definition.Name && g.First().Definition.Scope == definition.Scope) > 1;
-            Parameters.Add(new ParameterChoice(definition, string.Join(", ", group.Select(p => p.SourceName).Distinct()), ambiguousName));
+            Parameters.Add(new ParameterChoice(definition, string.Join(", ", group.Select(p => p.SourceName).Distinct()),
+                ambiguousName, group.Any(p => p.IsHost)));
         }
         Columns.Clear(); SelectedColumn = null;
-        Filters = new GroupEditor(Parameters, InvalidateExportPreview);
+        Filters = CreateFilterEditor();
         _snapshots = snapshots; CatalogReady = true;
     }
+    private GroupEditor CreateFilterEditor() => new(Parameters.ToList(), InvalidateExportPreview, OnlyHostFilterParameters);
     private void AddColumns()
     {
         foreach (var parameter in Parameters.Where(p => p.IsSelected))
@@ -334,7 +342,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     private void NewPreset()
     {
         _presetId = Guid.NewGuid().ToString("D"); PresetName = "Nuevo preset"; SelectedPreset = null;
-        Columns.Clear(); Filters = new GroupEditor(Parameters, InvalidateExportPreview); Delimiter = ","; ClearEmptyText = false;
+        Columns.Clear(); Filters = CreateFilterEditor(); Delimiter = ","; ClearEmptyText = false;
         foreach (var parameter in Parameters) parameter.IsSelected = false;
         Status = "Nuevo preset. Las categorías actuales se conservan; elija columnas y filtros.";
     }
@@ -412,7 +420,6 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         if (suggestions.Count > 0 && !Confirm("Este preset procede de otras definiciones locales. Se proponen estas correspondencias únicas por nombre, ámbito, tipo y unidad:\n\n" + string.Join("\n\n", suggestions) + "\n\n¿Aceptar estas correspondencias?"))
         { Status = "Carga cancelada. Categorías analizadas; columnas y filtros vacíos."; return; }
         foreach (var column in preset.Columns) AddColumn(resolved[column.Parameter.Identity], column.Header);
-        Filters = new GroupEditor(Parameters, InvalidateExportPreview);
         PopulateGroup(Filters, preset.Filter, resolved);
         _presetId = preset.Id; PresetName = preset.Name; Delimiter = preset.Delimiter; ClearEmptyText = preset.EmptyCellPolicy == EmptyCellPolicy.ClearText;
         Status = "Preset cargado y validado contra el modelo: " + preset.Name;
@@ -429,7 +436,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         group.MatchAll = node.MatchAll;
         if (node.Condition != null)
         {
-            var condition = group.AddCondition(); condition.Parameter = resolved[node.Condition.Parameter.Identity]; condition.Operator = node.Condition.Operator;
+            var condition = group.AddCondition(resolved[node.Condition.Parameter.Identity]); condition.Operator = node.Condition.Operator;
             condition.Value = node.Condition.Value; condition.CaseSensitive = node.Condition.CaseSensitive; condition.NumericTolerance = node.Condition.NumericTolerance; return;
         }
         foreach (var child in node.Children)
@@ -437,7 +444,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
             if (child.Condition == null) PopulateGroup(group.AddGroup(), child, resolved);
             else
             {
-                var condition = group.AddCondition(); condition.Parameter = resolved[child.Condition.Parameter.Identity]; condition.Operator = child.Condition.Operator;
+                var condition = group.AddCondition(resolved[child.Condition.Parameter.Identity]); condition.Operator = child.Condition.Operator;
                 condition.Value = child.Condition.Value; condition.CaseSensitive = child.Condition.CaseSensitive; condition.NumericTolerance = child.Condition.NumericTolerance;
             }
         }
