@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -12,6 +13,7 @@ using RevitCsvBridge.Core;
 
 internal static class Program
 {
+    private static int _checks;
     [STAThread]
     private static int Main(string[] args)
     {
@@ -19,6 +21,7 @@ internal static class Program
         {
             string output = Path.GetFullPath(args.Length == 0 ? "artifacts/element-tools-ui" : args[0]);
             Directory.CreateDirectory(output);
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             var trace = new StringWriter();
             PresentationTraceSources.DataBindingSource.Listeners.Add(new TextWriterTraceListener(trace));
             PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Error;
@@ -27,7 +30,7 @@ internal static class Program
             CheckTitleBlocks(output);
             Check(string.IsNullOrWhiteSpace(trace.ToString()), "Errores de binding WPF: " + trace);
             File.WriteAllText(Path.Combine(output, "ui-check.txt"),
-                "PASS: ventanas reales con servicio simulado; valores iniciales, vista previa, selección y reinvalidación por edición; capturas normales y mínimas; sin errores WPF. No se cargó Revit ni se modificaron modelos.\n", Encoding.UTF8);
+                $"PASS: {_checks} comprobaciones de ventanas reales con servicio simulado; categorías, selección coherente, filtros, marcas, contexto, solicitudes pendientes y limpieza/membretes; capturas normales y mínimas; sin errores WPF. No se cargó Revit ni se modificaron modelos.\n", Encoding.UTF8);
             Console.WriteLine("PASS ElementTools UI smoke: " + output);
             return 0;
         }
@@ -39,52 +42,184 @@ internal static class Program
         var service = new ElementToolsService();
         var window = new TypeChangeWindow(service);
         var content = (FrameworkElement)window.Content;
+        window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+        Pump();
         Render(content, Path.Combine(output, "cambiar-reglas.png"), 1184, 750);
-        Render(content, Path.Combine(output, "cambiar-reglas-minimo.png"), 864, 570);
+        Render(content, Path.Combine(output, "cambiar-reglas-minimo.png"), 964, 650);
         var apply = Named<Button>(window, "ApplyButton");
+        var preview = Named<Button>(window, "PreviewButton");
         var grid = Named<DataGrid>(window, "PreviewGrid");
         var scope = Named<ComboBox>(window, "ScopeBox");
+        var category = Named<ComboBox>(window, "CategoryBox");
+        var sourceFamily = Named<ComboBox>(window, "SourceFamilyBox");
+        var sourceType = Named<ComboBox>(window, "SourceTypeBox");
+        var targetFamily = Named<ComboBox>(window, "TargetFamilyBox");
+        var targetType = Named<ComboBox>(window, "TargetTypeBox");
+        var onlySelected = Named<CheckBox>(window, "OnlySelectedBox");
+        var search = Named<TextBox>(window, "SearchBox");
+        var state = Named<ComboBox>(window, "ResultStateBox");
+        var tabs = Named<TabControl>(window, "Tabs");
         Check(!apply.IsEnabled && service.ChangePreviewCalls == 0, "No cambios automáticos al abrir");
+        Check(service.GetTypesCalls == 1, "El catálogo se carga una vez desde la sesión");
         Check((ElementToolScope)scope.SelectedValue == ElementToolScope.ActiveView, "Alcance inicial vista activa");
+        Check((long)category.SelectedValue == ElementToolsService.RoomTags, "El ejemplo reconoce la categoría de habitaciones");
+        Check(sourceFamily.Items.Cast<string>().Contains("CSRT_Habitaciongeneral") &&
+            !sourceFamily.Items.Cast<string>().Contains("Puerta simple") &&
+            !targetFamily.Items.Cast<string>().Contains("Etiqueta multi"), "Las familias de origen y destino pertenecen a la categoría elegida");
         Check(!Named<Expander>(window, "ConditionsExpander").IsExpanded, "Cambio simple muestra condiciones plegadas");
-        Check(Named<ComboBox>(window, "TargetTypeBox").Items.Cast<string>().SequenceEqual(new[] { "2.5mm" }), "Los tipos de destino pertenecen a la familia elegida");
+        Check(targetType.Items.Cast<string>().SequenceEqual(new[] { "2.5mm" }), "Los tipos de destino pertenecen a la familia elegida");
         Check(Named<TextBlock>(window, "ChangeSummaryText").Text.Contains("CSRT_HabitacionStandar"), "El resumen muestra el reemplazo sin abrir condiciones");
-        Click(content, "Revisar cambios →");
-        Check(service.ChangePreviewCalls == 1 && apply.IsEnabled && grid.Items.Count == 2, "Vista previa habilita aplicar");
+
+        sourceFamily.SelectedItem = "Compartida";
+        targetFamily.SelectedItem = "Compartida";
+        Pump();
+        Check(sourceType.Items.Cast<string>().Contains("Solo habitación") &&
+            !sourceType.Items.Cast<string>().Contains("Solo multicategoría"), "Nombres de familia repetidos no mezclan tipos entre categorías");
+        category.SelectedValue = ElementToolsService.MultiCategoryTags;
+        Pump();
+        Check(!sourceFamily.Items.Cast<string>().Contains("CSRT_Habitaciongeneral") &&
+            sourceFamily.Items.Cast<string>().Contains("Etiqueta multi"), "Cambiar categoría actualiza las familias disponibles");
+        sourceFamily.SelectedItem = "Compartida";
+        targetFamily.SelectedItem = "Compartida";
+        Pump();
+        Check(sourceType.Items.Cast<string>().Contains("Común") && sourceType.Items.Cast<string>().Contains("Solo multicategoría") &&
+            !sourceType.Items.Cast<string>().Contains("Solo habitación"), "Los tipos siguen la categoría incluso cuando coinciden familia y tipo");
+        Check(Named<ComboBox>(window, "TargetChoiceBox").Items.Cast<ElementTypeChoice>()
+            .All(item => item.CategoryId == ElementToolsService.MultiCategoryTags), "La lista completa de destinos también respeta la categoría");
+        Check(Named<ComboBox>(window, "FieldBox").Items.Cast<object>().All(item =>
+        {
+            var value = (RuleField)item.GetType().GetProperty("Value")!.GetValue(item)!;
+            return value != RuleField.RoomName && value != RuleField.RoomNumber && value != RuleField.RoomDepartment;
+        }), "Las condiciones de habitación no se ofrecen en otras categorías");
+        Render(content, Path.Combine(output, "cambiar-multicategoria.png"), 1184, 750);
+        category.SelectedValue = ElementToolsService.Doors;
+        Pump();
+        Check(sourceFamily.Items.Cast<string>().Contains("Puerta simple") &&
+            !targetFamily.Items.Cast<string>().Contains("Etiqueta multi"), "El selector admite una tercera categoría sin mezclar etiquetas");
+
+        service.PickResult = service.GetTypes().First(item => item.Family == "CSRT_Habitaciongeneral");
+        Click(Named<Button>(window, "PickSourceButton"));
+        Check((long)category.SelectedValue == ElementToolsService.RoomTags && sourceFamily.Text == "CSRT_Habitaciongeneral" && sourceType.Text == "2mm",
+            "Tomar origen completa categoría, familia y tipo desde el elemento");
+        service.PickResult = service.GetTypes().First(item => item.Family == "CSRT_HabitacionStandar");
+        Click(Named<Button>(window, "PickTargetButton"));
+        Check(targetFamily.Text == "CSRT_HabitacionStandar" && targetType.Text == "2.5mm", "Tomar reemplazo completa la familia y el tipo compatibles");
+        service.PickResult = null;
+        Click(Named<Button>(window, "PickSourceButton"));
+        Check(sourceFamily.Text == "CSRT_Habitaciongeneral" && targetFamily.Text == "CSRT_HabitacionStandar",
+            "Cancelar la selección en Revit conserva la configuración");
+
+        category.SelectedValue = ElementToolsService.RoomTags;
+        sourceFamily.SelectedItem = "CSRT_Habitaciongeneral";
+        sourceType.SelectedItem = "2mm";
+        targetFamily.SelectedItem = "CSRT_HabitacionStandar";
+        targetType.SelectedItem = "2.5mm";
+        Named<ComboBox>(window, "FieldBox").SelectedValue = RuleField.RoomName;
+        Pump();
+        Click(preview);
+        Check(service.ChangePreviewCalls == 1 && apply.IsEnabled && grid.Items.Count == 5, "Vista previa habilita aplicar y conserva filas no aplicables para revisión");
         Check(service.LastConfiguration!.Rules[0].SourceFamily == "CSRT_Habitaciongeneral" &&
-            service.LastConfiguration.Rules[0].TargetType == "2.5mm", "El editor entrega origen y destino correctos");
+            service.LastConfiguration.Rules[0].TargetType == "2.5mm" &&
+            service.LastConfiguration.Rules[0].CategoryId == ElementToolsService.RoomTags, "El editor entrega categoría, origen y destino correctos");
+        var rows = grid.Items.Cast<ElementOperationRow>().ToList();
+        var first = rows.Single(row => row.Id == "123456");
+        var second = rows.Single(row => row.Id == "123458");
         Render(content, Path.Combine(output, "cambiar-previa.png"), 1184, 750);
-        Render(content, Path.Combine(output, "cambiar-previa-minimo.png"), 864, 570);
-        Click(content, "Desmarcar todos");
-        Check(grid.Items.Cast<ElementOperationRow>().All(row => !row.Selected), "Desmarcar cambios");
-        Click(content, "Marcar cambios");
-        Check(grid.Items.Cast<ElementOperationRow>().Count(row => row.Selected) == 1, "Solo se marcan cambios aplicables");
+        Render(content, Path.Combine(output, "cambiar-previa-minimo.png"), 964, 650);
+        onlySelected.IsChecked = true;
+        Pump();
+        Check(grid.Items.Count == 2, "Solo marcados oculta filas sin check");
+        first.Selected = false;
+        Pump();
+        Check(grid.Items.Count == 1 && ReferenceEquals(grid.Items[0], second), "Desmarcar actualiza el filtro dinámico sin regenerar análisis");
+        first.Selected = true;
+        onlySelected.IsChecked = false;
+        search.Text = "123456";
+        Pump();
+        Check(grid.Items.Count == 1 && ReferenceEquals(grid.Items[0], first), "La búsqueda encuentra el ID del elemento");
+        Click(content, "Desmarcar visibles");
+        Check(!first.Selected && second.Selected, "Desmarcar visibles conserva los checks ocultos");
+        Click(content, "Marcar visibles");
+        Check(first.Selected && second.Selected, "Marcar visibles no altera filas ocultas");
+        search.Text = "cocina";
+        Pump();
+        Check(grid.Items.Count == 1 && ReferenceEquals(grid.Items[0], second), "La búsqueda encuentra habitaciones sin distinguir mayúsculas");
+        search.Text = "";
+        state.SelectedItem = "Error";
+        Pump();
+        Check(grid.Items.Count == 1 && ((ElementOperationRow)grid.Items[0]).Status == "Error", "El estado filtra los resultados");
+        Click(content, "Marcar visibles");
+        Check(!((ElementOperationRow)grid.Items[0]).Selected && first.Selected && second.Selected,
+            "Marcar visibles nunca marca errores ni desmarca pendientes ocultos");
+        state.SelectedItem = "Por cambiar";
+        search.Text = "baño";
+        onlySelected.IsChecked = true;
+        Pump();
+        Check(grid.Items.Count == 1 && ReferenceEquals(grid.Items[0], first), "Búsqueda, estado y solo marcados se combinan");
+        Render(content, Path.Combine(output, "cambiar-filtrado.png"), 1184, 750);
+        onlySelected.IsChecked = false;
+        search.Text = "";
+        state.SelectedItem = "Todos";
+        Pump();
+        Check(grid.Items.Count == 5 && service.ChangePreviewCalls == 1, "Cambiar filtros conserva el análisis original");
+
+        grid.SelectedItem = first;
+        Click(Named<Button>(window, "LocateButton"));
+        Check(service.LocatedUniqueId == "tag-1" && first.Selected && second.Selected && apply.IsEnabled,
+            "Localizar una fila conserva el lote y sus checks");
+        service.SetAvailable(false);
+        Pump();
+        Check(!apply.IsEnabled && !preview.IsEnabled && grid.Items.Count == 5 && first.Selected && second.Selected,
+            "Cambiar de documento pausa la sesión sin perder resultados ni checks");
+        service.SetAvailable(true);
+        Pump();
+        Check(preview.IsEnabled && apply.IsEnabled && first.Selected && second.Selected,
+            "Volver al documento recupera una revisión vigente");
+        service.InvalidatePreview();
+        Pump();
+        Check(!apply.IsEnabled && grid.Items.Count == 5 && first.Selected && second.Selected,
+            "Un modelo modificado exige nuevo análisis conservando la revisión anterior");
+        Render(content, Path.Combine(output, "cambiar-desactualizado.png"), 1184, 750);
+
+        service.DelayNextPreview = true;
+        var completedBefore = service.ChangePreviewCalls;
+        Click(preview);
+        Check(!preview.IsEnabled && !tabs.IsEnabled && !apply.IsEnabled && service.ChangePreviewCalls == completedBefore,
+            "Una solicitud pendiente bloquea edición y solicitudes duplicadas");
+        service.CompletePendingPreview();
+        Pump();
+        Check(preview.IsEnabled && tabs.IsEnabled && apply.IsEnabled && service.ChangePreviewCalls == completedBefore + 1,
+            "Completar el análisis restaura los controles y publica resultados");
+
         scope.SelectedValue = ElementToolScope.Selection;
-        Check(!apply.IsEnabled && grid.Items.Count == 0, "Cambio de alcance invalida vista previa");
-        Click(content, "Revisar cambios →");
+        Check(!apply.IsEnabled && grid.Items.Count == 5, "Cambio de alcance invalida aplicar y conserva la revisión anterior");
+        Click(preview);
         Check(apply.IsEnabled, "Vista previa se regenera");
-        Named<TabControl>(window, "Tabs").SelectedIndex = 0;
+        tabs.SelectedIndex = 0;
         Render(content, Path.Combine(output, "cambiar-condiciones.png"), 1184, 750);
         Named<Expander>(window, "ConditionsExpander").IsExpanded = true;
         Named<TextBox>(window, "IncludeBox").Text = "baño;accesible";
-        Check(!apply.IsEnabled && grid.Items.Count == 0, "Editar inclusiones invalida vista previa");
-        Click(content, "Revisar cambios →");
+        Check(!apply.IsEnabled && grid.Items.Count == 5, "Editar inclusiones invalida aplicar y conserva la revisión anterior");
+        Click(preview);
         Check(service.LastConfiguration!.Rules[0].IncludeText == "baño;accesible", "Se guardan las condiciones editadas");
+        tabs.SelectedIndex = 0;
         Render(content, Path.Combine(output, "cambiar-condiciones-abiertas.png"), 1184, 750);
         Named<CheckBox>(window, "MatchAllBox").IsChecked = true;
         Check(!apply.IsEnabled, "Cambiar operador Y/O invalida vista previa");
-        Click(content, "Revisar cambios →");
+        Click(preview);
         Named<TextBox>(window, "ExcludeBox").Text = "depósito";
         Check(!apply.IsEnabled, "Editar exclusiones invalida vista previa");
-        Click(content, "Revisar cambios →");
-        Named<ComboBox>(window, "TargetFamilyBox").Text = "Otra familia";
+        Click(preview);
+        targetFamily.SelectedItem = "Compartida";
         Check(!apply.IsEnabled, "Editar destino invalida vista previa");
-        Click(content, "Revisar cambios →");
-        Check(service.LastConfiguration!.Rules[0].TargetFamily == "Otra familia", "Se lee el texto de combo editable");
+        targetType.SelectedItem = "Común";
+        Click(preview);
+        Check(service.LastConfiguration!.Rules[0].TargetFamily == "Compartida", "Se lee el destino elegido en el combo");
         service.ReturnNoChanges = true;
-        Click(content, "Revisar cambios →");
-        Check(!apply.IsEnabled && Named<TextBlock>(window, "StatusText").Text.Contains("La familia o el tipo actual no coincide"), "Cero cambios explica la causa y deshabilita aplicar");
+        Click(preview);
+        Check(!apply.IsEnabled && grid.Items.Cast<ElementOperationRow>().All(row => !row.Selected), "Cero cambios deshabilita aplicar");
         window.Close();
+        Check(service.IsDisposed, "Cerrar la ventana libera su sesión");
     }
 
     private static void CheckCleanup(string output)
@@ -150,6 +285,7 @@ internal static class Program
     private static void Check(bool value, string message)
     {
         if (!value) throw new InvalidOperationException(message);
+        _checks++;
         Console.WriteLine("PASS " + message);
     }
     private static T Named<T>(Window window, string name) where T : class
@@ -158,9 +294,14 @@ internal static class Program
     {
         var button = Find<Button>(root, item => item.Content?.ToString() == label)
             ?? throw new InvalidOperationException("No existe botón " + label);
-        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Render);
+        Click(button);
     }
+    private static void Click(Button button)
+    {
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Pump();
+    }
+    private static void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
     private static void Render(FrameworkElement content, string path, int width, int height)
     {
         content.Measure(new Size(width, height)); content.Arrange(new Rect(0, 0, width, height)); content.UpdateLayout();

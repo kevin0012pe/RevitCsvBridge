@@ -20,6 +20,7 @@ public class Application : ExternalApplication
         try
         {
             CreateRibbon();
+            TypeChangeController.Initialize(Application);
             Diagnostics.Write("Cinta registrada");
         }
         catch (Exception error)
@@ -27,6 +28,11 @@ public class Application : ExternalApplication
             Diagnostics.Write("Error al registrar la cinta", error);
             throw;
         }
+    }
+
+    public override void OnShutdown()
+    {
+        TypeChangeController.Shutdown(Application);
     }
 
     private void CreateRibbon()

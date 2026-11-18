@@ -34,6 +34,22 @@ internal static class ElementToolsTests
         Check(TypeRuleEngine.Matches(rule, null, null, null));
         rule.Enabled = false;
         Check(!TypeRuleEngine.Matches(rule, null, null, null));
+        rule.Enabled = true;
+        rule.CategoryId = -2000480;
+        Check(TypeRuleEngine.Matches(rule, "", "", null, -2000480));
+        Check(!TypeRuleEngine.Matches(rule, "", "", null, -2005020), "Same names in another category must not match");
+        Check(!TypeRuleEngine.Matches(rule, "", "", null), "An explicit category cannot match an unknown category");
+        var otherCategory = Rule("Otra categoría");
+        otherCategory.CategoryId = -2005020;
+        Check(ReferenceEquals(TypeRuleEngine.SelectRule(Config(rule, otherCategory), "", "",
+            _ => throw new Exception("Unconditional category match must not read fields"), -2005020), otherCategory));
+        var row = new ElementOperationRow();
+        int notifications = 0;
+        row.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ElementOperationRow.Selected)) notifications++; };
+        row.Selected = true;
+        row.Selected = true;
+        row.Selected = false;
+        Check(notifications == 2, "Selection filters must be notified only when the check changes");
     }
 
     internal static void IncludesAndExcludes()
@@ -118,6 +134,21 @@ internal static class ElementToolsTests
             Check(read.Rules[0].SourceFamily == rule.SourceFamily && read.Rules[0].SourceType == "2mm");
             Check(read.Rules[0].TargetFamily == rule.TargetFamily && read.Rules[0].TargetType == "2.5mm");
             Check(read.Rules[0].Field == RuleField.InstanceParameter && read.Rules[0].ParameterName == "Departamento" && read.Rules[0].MatchAll);
+            // New files carry category identity; old v1 files without category members remain readable.
+            var legacyJson = JObject.Parse(File.ReadAllText(path));
+            foreach (var entry in legacyJson["Rules"].Cast<JObject>())
+            {
+                entry.Remove("CategoryId");
+                entry.Remove("CategoryName");
+            }
+            File.WriteAllText(path, legacyJson.ToString());
+            Check(TypeChangeStore.Load(path).Rules.All(entry => !entry.CategoryId.HasValue));
+            config.Version = 2;
+            foreach (var entry in config.Rules) { entry.CategoryId = -2000480; entry.CategoryName = "Etiquetas de habitación"; }
+            TypeChangeStore.Save(path, config);
+            read = TypeChangeStore.Load(path);
+            Check(read.Version == 2 && read.Rules.All(entry => entry.CategoryId == -2000480));
+            Check(read.Rules[0].CategoryName == "Etiquetas de habitación");
             config.Rules.Clear();
             TypeChangeStore.Save(path, config);
             Check(TypeChangeStore.Load(path).Rules.Count == 0);
@@ -134,7 +165,11 @@ internal static class ElementToolsTests
             Throws<FormatException>(() => TypeChangeStore.Validate(config));
         };
         reject(c => c.Format = "another-tool");
-        reject(c => c.Version = 2);
+        reject(c => c.Version = 3);
+        reject(c => c.Version = 2); // A v2 enabled rule must specify its category.
+        reject(c => c.Rules[0].CategoryId = 0);
+        reject(c => c.Rules[0].CategoryId = -1);
+        reject(c => c.Rules[0].CategoryName = null);
         reject(c => c.Scope = (ElementToolScope)99);
         reject(c => c.Rules = null);
         reject(c => c.Rules.Add(null));
@@ -153,6 +188,13 @@ internal static class ElementToolsTests
         var unconditional = Config(Rule("Sin campo"));
         unconditional.Rules[0].Field = RuleField.TypeParameter;
         TypeChangeStore.Validate(unconditional);
+        unconditional.Version = 2;
+        unconditional.Rules[0].CategoryId = -2000480;
+        TypeChangeStore.Validate(unconditional);
+        unconditional.Rules[0].CategoryId = null;
+        unconditional.Rules[0].Enabled = false;
+        TypeChangeStore.Validate(unconditional);
+        Check(new TypeChangeConfiguration().Version == 2);
     }
 
     internal static void MalformedConfigFiles()
@@ -205,7 +247,7 @@ internal static class ElementToolsTests
     {
         Name = name, TargetFamily = "Destino", TargetType = "2.5mm", IncludeText = include, ExcludeText = exclude
     };
-    private static TypeChangeConfiguration Config(params TypeChangeRule[] rules) => new TypeChangeConfiguration { Rules = rules.ToList() };
+    private static TypeChangeConfiguration Config(params TypeChangeRule[] rules) => new TypeChangeConfiguration { Version = 1, Rules = rules.ToList() };
     private static void Check(bool value, string message = "Assertion failed") { if (!value) throw new Exception(message); }
     private static void Throws<T>(Action action) where T : Exception
     {

@@ -1,5 +1,17 @@
 # Comprobaciones de Kebimsky y entregas anteriores
 
+## Categorías y ventana no modal — 17 de noviembre de 2026
+
+`0.1.0-preview.14` añade categoría por regla, selección de origen/destino desde Revit, localización de resultados, filtros combinables y marcas sobre filas visibles. La ventana usa `ExternalEvent`; conserva el lote analizado al navegar, pausa su contexto al cambiar de documento e invalida la aplicación al modificar el modelo. La revisión de posición/referencias/líderes cubre Room Tags e IndependentTags.
+
+- Compilaciones `Release.R23` y `Release.R25`: cero errores y cero advertencias contra las API instaladas.
+- Núcleo: 60/60 casos en `net48` y 60/60 en `net8.0`. Se ampliaron las comprobaciones de colisión de nombres entre categorías, categoría desconocida, JSON v1/v2 y notificación de checks.
+- Interfaz: 57 comprobaciones con las ventanas WPF reales y una sesión simulada. Se verificaron cascadas de categorías y familias, tomar/cancelar origen y destino, filtros combinados, checks ocultos, localización, pausa/restauración por documento, revisión desactualizada y solicitudes pendientes. También se conservan las verificaciones de limpieza y membretes. Capturas normales y mínimas en `artifacts/element-tools-ui-v14`.
+- El proceso `scripts/BuildPackage.ps1` exige pasar las pruebas del núcleo, la interfaz CSV y las herramientas de elementos antes de crear un paquete. Cada MSI se inspecciona sin instalarlo: tablas, destino por año, alcance por usuario, manifiesto y huellas SHA-256 de su contenido. Los informes quedan junto al MSI en `.msi.validation.json`.
+- Revit 2027 no se compiló ni se validó para esta entrega. No se ejecutó un cambio sobre un modelo real ni una instalación interactiva del MSI; la compilación y la simulación no equivalen a esa prueba funcional.
+
+Para la comprobación funcional en una copia de un proyecto: abrir la herramienta, cambiar vista/selección y localizar filas sin perder el lote; tomar Room Tags y etiquetas multicategoría; editar un elemento y comprobar el aviso de revisión desactualizada; cambiar/cerrar el documento y verificar la pausa; aplicar un lote pequeño con líderes, deshacer y comprobar posición/referencias. El nombre y los parámetros de una etiqueta multicategoría se leen de la etiqueta o su tipo, no automáticamente del elemento etiquetado.
+
 ## Integración de membretes — 14 de noviembre de 2026
 
 La versión `0.1.0-preview.13` incorpora **Kebimsky → Planos → Cambiar membrete**, a partir del código original de MembretesHAL. Se adaptaron los IDs a 64 bits y la lectura de grupos a `GetGroupTypeId`. Mantiene la transferencia exclusiva de casillas Sí/No de Conjunto/Datos, respaldo previo y verificación antes/después del commit con reversión.

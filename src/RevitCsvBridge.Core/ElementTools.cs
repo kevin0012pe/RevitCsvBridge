@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using System.Text;
 using Newtonsoft.Json;
@@ -14,7 +15,7 @@ namespace RevitCsvBridge.Core
         [JsonProperty(Required = Required.Always)]
         public string Format { get; set; } = "kebimsky.type-rules";
         [JsonProperty(Required = Required.Always)]
-        public int Version { get; set; } = 1;
+        public int Version { get; set; } = 2;
         [JsonProperty(Required = Required.Always)]
         public ElementToolScope Scope { get; set; } = ElementToolScope.ActiveView;
         [JsonProperty(Required = Required.Always)]
@@ -23,6 +24,9 @@ namespace RevitCsvBridge.Core
 
     public sealed class TypeChangeRule
     {
+        // Built-in category IDs travel between projects and do not depend on Revit's display language.
+        public long? CategoryId { get; set; }
+        public string CategoryName { get; set; } = "";
         [JsonProperty(Required = Required.Always)]
         public bool Enabled { get; set; } = true;
         [JsonProperty(Required = Required.Always)]
@@ -76,7 +80,7 @@ namespace RevitCsvBridge.Core
         }
 
         public static TypeChangeRule SelectRule(TypeChangeConfiguration configuration, string family, string type,
-            Func<TypeChangeRule, string> readValue)
+            Func<TypeChangeRule, string> readValue, long? categoryId = null)
         {
             if (configuration == null) throw new ArgumentNullException(nameof(configuration));
             if (configuration.Rules == null) throw new FormatException("Falta la lista de reglas.");
@@ -84,18 +88,18 @@ namespace RevitCsvBridge.Core
             foreach (var rule in configuration.Rules)
             {
                 if (rule == null) throw new FormatException("La lista contiene una regla nula.");
-                if (!SourceMatches(rule, family, type)) continue;
+                if (!SourceMatches(rule, family, type, categoryId)) continue;
                 // An unconditional source-to-target mapping must also work on elements without a room.
                 bool unconditional = Terms(rule.IncludeText).Length == 0 && Terms(rule.ExcludeText).Length == 0;
-                if (Matches(rule, family, type, unconditional ? null : readValue(rule))) return rule;
+                if (Matches(rule, family, type, unconditional ? null : readValue(rule), categoryId)) return rule;
             }
             return null;
         }
 
-        public static bool Matches(TypeChangeRule rule, string family, string type, string value)
+        public static bool Matches(TypeChangeRule rule, string family, string type, string value, long? categoryId = null)
         {
             if (rule == null) throw new ArgumentNullException(nameof(rule));
-            if (!SourceMatches(rule, family, type)) return false;
+            if (!SourceMatches(rule, family, type, categoryId)) return false;
             var includes = Terms(rule.IncludeText);
             var excludes = Terms(rule.ExcludeText);
             if (includes.Length == 0 && excludes.Length == 0) return true;
@@ -108,9 +112,10 @@ namespace RevitCsvBridge.Core
                 : includes.Any(term => normalized.IndexOf(term, StringComparison.Ordinal) >= 0));
         }
 
-        private static bool SourceMatches(TypeChangeRule rule, string family, string type)
+        private static bool SourceMatches(TypeChangeRule rule, string family, string type, long? categoryId)
         {
             if (!rule.Enabled) return false;
+            if (rule.CategoryId.HasValue && rule.CategoryId != categoryId) return false;
             string expectedFamily = Normalize(rule.SourceFamily), expectedType = Normalize(rule.SourceType);
             return (expectedFamily.Length == 0 || expectedFamily == Normalize(family))
                 && (expectedType.Length == 0 || expectedType == Normalize(type));
@@ -127,13 +132,19 @@ namespace RevitCsvBridge.Core
         {
             Validation.Require(configuration != null, "La configuración no puede ser nula.");
             Validation.Require(configuration.Format == "kebimsky.type-rules", "El archivo no es una configuración de cambio de tipos de Kebimsky.");
-            Validation.Require(configuration.Version == 1, "Versión de configuración no compatible; se admite la versión 1.");
+            Validation.Require(configuration.Version == 1 || configuration.Version == 2,
+                "Versión de configuración no compatible; se admiten las versiones 1 y 2.");
             Validation.Require(Enum.IsDefined(typeof(ElementToolScope), configuration.Scope), "Ámbito no válido.");
             Validation.Require(configuration.Rules != null && configuration.Rules.Count <= MaxRules,
                 "La configuración debe contener una lista de hasta 256 reglas.");
             foreach (var rule in configuration.Rules)
             {
                 Validation.Require(rule != null, "La configuración contiene una regla nula.");
+                Text(rule.CategoryName, "Categoría", true);
+                Validation.Require(!rule.CategoryId.HasValue || (rule.CategoryId.Value != 0 && rule.CategoryId.Value != -1),
+                    "Identificador de categoría no válido: " + rule.Name);
+                Validation.Require(configuration.Version == 1 || !rule.Enabled || rule.CategoryId.HasValue,
+                    "Elige una categoría para el cambio «" + rule.Name + "».");
                 Text(rule.Name, "Nombre de regla", false);
                 Text(rule.SourceFamily, "Familia de origen", true);
                 Text(rule.SourceType, "Tipo de origen", true);
@@ -210,15 +221,29 @@ namespace RevitCsvBridge.Core
 
     public sealed class ElementTypeChoice
     {
+        public long CategoryId { get; set; }
+        public bool SupportsRoomFields { get; set; }
         public string Family { get; set; } = "";
         public string Type { get; set; } = "";
         public string Category { get; set; } = "";
         public string Label => Category + " — " + Family + " : " + Type;
     }
 
-    public sealed class ElementOperationRow
+    public sealed class ElementOperationRow : INotifyPropertyChanged
     {
-        public bool Selected { get; set; }
+        private bool _selected;
+        public bool Selected
+        {
+            get => _selected;
+            set
+            {
+                if (_selected == value) return;
+                _selected = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Selected)));
+            }
+        }
+        public event PropertyChangedEventHandler PropertyChanged;
+        public string Category { get; set; } = "";
         public string Id { get; set; } = "";
         public string UniqueId { get; set; } = "";
         public string ElementName { get; set; } = "";

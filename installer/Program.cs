@@ -261,6 +261,8 @@ internal static class Program
                 .Select(name => Path.Combine(directory, name)).ToArray();
             if (documentation.Any(path => !IoFile.Exists(path)))
                 throw new InvalidDataException("Faltan los documentos o avisos de licencia del paquete.");
+            documentation = documentation.Concat(new[] { "ELEMENTOS.md", "MEMBRETES.md" }
+                .Select(name => Path.Combine(directory, name)).Where(IoFile.Exists)).ToArray();
             var licenses = Path.Combine(directory, "licenses");
             if (!Directory.Exists(licenses) || !Directory.EnumerateFiles(licenses, "*", SearchOption.AllDirectories).Any())
                 throw new InvalidDataException("El paquete no contiene los avisos de terceros.");

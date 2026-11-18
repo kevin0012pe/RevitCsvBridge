@@ -13,7 +13,7 @@ namespace Kebimsky.Commands;
 public sealed class ChangeElementTypeCommand : IExternalCommand
 {
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
-        ElementToolsCommand.Open(commandData, ref message, service => new TypeChangeWindow(service));
+        TypeChangeController.Open(commandData, ref message);
 }
 
 [Transaction(TransactionMode.Manual)]

@@ -1,17 +1,19 @@
 # Kebimsky
 
-## Entrega actual: 0.1.0-preview.13
+## Entrega actual: 0.1.0-preview.14
 
 Código de las cuatro herramientas integradas en `Kebimsky.dll`:
 
 | Panel | Herramienta | Guía |
 | --- | --- | --- |
 | Intercambio de datos | Parámetros CSV | Instrucciones más abajo |
-| Elementos | Cambiar familia / tipo con reglas e importar/exportar configuración | [ELEMENTOS.md](ELEMENTOS.md) |
+| Elementos | Cambiar familia / tipo por categoría, ventana no modal y resultados filtrados | [ELEMENTOS.md](ELEMENTOS.md) |
 | Elementos | Limpiar etiquetas de habitaciones con interrogantes | [ELEMENTOS.md](ELEMENTOS.md) |
 | Planos | Cambiar membrete conservando casillas de Conjunto y Datos | [MEMBRETES.md](MEMBRETES.md) |
 
-Esta entrega se compiló e instaló por usuario para **Revit 2023 y 2025**. La ejecución de las herramientas nuevas sobre un modelo real sigue pendiente. Se conservan las configuraciones de 2027 en el proyecto, pero esta ampliación no se compiló ni validó para ese año. Consulte [TESTING.md](TESTING.md).
+Esta entrega se dirige a **Revit 2023 y 2025**, con DLL e instaladores MSI independientes. Consulte [TESTING.md](TESTING.md) para el estado de compilación, pruebas e instalación. La validación funcional de la ventana no modal y del cambio de etiquetas sobre un modelo real sigue pendiente. Se conservan las configuraciones de 2027 en el proyecto, pero esta ampliación no se valida para ese año.
+
+**Cambiar familia / tipo** permite elegir una categoría por regla, tomar origen y destino desde elementos del modelo, localizar resultados y filtrar por checks, texto o estado. Las listas de familias y tipos respetan la categoría elegida. La ventana permanece abierta mientras se navega por Revit y conserva el conjunto revisado; si se modifica el modelo, exige actualizar antes de aplicar. Los archivos de configuración antiguos se importan y las nuevas exportaciones incluyen la categoría.
 
 El código incluye el núcleo independiente de Revit, las ventanas WPF, las pruebas, el ejemplo `configs/Cambio-CSRT.json` y los scripts de compilación, instalación y generación de MSI. Las DLL generadas, instaladores e informes locales se excluyen del control de versiones.
 

@@ -2,22 +2,25 @@
 
 Estas herramientas añaden **dos botones** al panel **Elementos** de la pestaña **Kebimsky**. La herramienta existente **Parámetros CSV** permanece disponible en su panel.
 
-La versión `0.1.0-preview.13` está compilada e instalada para el usuario actual en **Revit 2023 y 2025**. Abra Revit para cargarla; si había una sesión abierta, guarde su trabajo y reiníciela. Los manifiestos están en `%APPDATA%\Autodesk\Revit\Addins\2023\Kebimsky.addin` y `%APPDATA%\Autodesk\Revit\Addins\2025\Kebimsky.addin`. Se respaldaron los registros anteriores. La instalación está verificada; la ejecución de las herramientas dentro de Revit sigue pendiente.
+La ampliación `0.1.0-preview.14` incorpora categorías por regla, revisión filtrada y una ventana de cambio de tipos que permite seguir trabajando en Revit. El estado de compilación, pruebas e instalación se registra en [TESTING.md](TESTING.md). Las DLL se cargan al iniciar Revit; si ya estaba abierto al actualizar, guarde su trabajo y reinícielo.
 
 ## Cambiar familia / tipo
 
 1. Abra un proyecto editable y pulse **Kebimsky → Elementos → Cambiar familia / tipo**.
-2. Elija el alcance: **Vista activa**, **Selección** o **Proyecto**. La selección corresponde a los elementos seleccionados en Revit antes de abrir la herramienta. Solo se modifican elementos del documento anfitrión.
-3. En **Qué quieres cambiar**, elija la familia y el tipo actuales. En **Por cuál reemplazarlo**, elija la nueva familia y el nuevo tipo. El destino debe estar cargado en el proyecto y ser compatible con el elemento. Un origen vacío acepta cualquier familia o tipo en ese campo; no escriba `*` para indicar cualquiera.
+2. Elija el alcance: **Vista activa**, **Selección actual** o **Proyecto completo**. Se captura al pulsar **Revisar cambios**, de modo que puede cambiar la selección antes de analizar. Solo se modifican elementos del documento anfitrión.
+3. Elija una **Categoría** para cada cambio. Las listas de origen y destino muestran únicamente familias de esa categoría y los tipos de la familia elegida. Puede combinar reglas de etiquetas de habitación, etiquetas multicategoría y otras categorías mediante **+ Otro cambio**. **Tomar de un elemento** permite completar los datos desde Revit; Esc cancela la selección. El destino debe estar cargado y ser compatible con cada elemento. Un origen vacío acepta cualquier familia o tipo de la categoría elegida; no escriba `*`.
 4. Abra **Condiciones opcionales** solo si quiere cambiar algunos elementos del origen. Elija el campo y escriba los textos de inclusión y exclusión. Para un parámetro de instancia o tipo, indique también su nombre. Use `;` o un salto de línea para separar términos.
-5. Ordene las reglas con **Subir/Bajar**. Pulse **Revisar cambios** y revise el origen, destino, regla aplicada y motivo de cada resultado.
-6. Marque únicamente las filas que desea cambiar y pulse **Aplicar cambios marcados**. Confirme el conjunto revisado. La operación se puede deshacer en Revit.
+5. Ordene las reglas con **Subir/Bajar**. Pulse **Revisar cambios** y revise el origen, destino, regla aplicada y motivo de cada resultado. Use **Mostrar solo marcados**, el buscador y el filtro de estado para acotar la tabla. **Marcar visibles** y **Desmarcar visibles** solo afectan a las filas mostradas; los checks ocultos se conservan y se incluyen en el contador total.
+6. **Localizar en Revit** selecciona y acerca el elemento de la fila; abre su vista si es una anotación de otra vista. Navegar o localizar no cambia el conjunto analizado. Pulse de nuevo **Revisar cambios** cuando quiera capturar otra vista o selección.
+7. Pulse **Aplicar cambios marcados** y confirme el total, incluidos los elementos marcados ocultos por los filtros. La operación se puede deshacer en Revit. Los controles quedan temporalmente deshabilitados mientras Revit procesa una solicitud.
+
+La ventana permanece vinculada al proyecto indicado en su cabecera. Si activa otro proyecto, la herramienta se pausa hasta volver al original; para trabajar en el nuevo, cierre la ventana y vuelva a abrirla allí. Si edita el modelo, los resultados se conservan para consultarlos pero debe actualizar la revisión antes de aplicar. **Actualizar familias** vuelve a leer los tipos cargados sin cerrar la herramienta. La lectura y escritura del modelo se ejecutan mediante eventos externos de Revit; los lotes grandes pueden ocupar temporalmente la aplicación.
 
 La configuración de ejemplo [configs/Cambio-CSRT.json](configs/Cambio-CSRT.json) cambia `CSRT_Habitaciongeneral : 2mm` por `CSRT_HabitacionStandar : 2.5mm` en la vista activa. No impone una condición al nombre de habitación: cambia todas las instancias compatibles del origen indicado dentro de ese alcance. Cargue la familia de destino en Revit antes de usarla.
 
 ### Cómo se evalúan las condiciones
 
-- Los campos disponibles son **Nombre de habitación**, **Número de habitación**, **Departamento de habitación**, **Nombre de elemento**, **Parámetro de instancia** y **Parámetro de tipo**. Los tres primeros se obtienen de la habitación asociada cuando el elemento es una etiqueta de habitación; pueden leerse de habitaciones vinculadas disponibles sin modificar el vínculo.
+- Los campos disponibles dependen de la categoría. **Nombre de habitación**, **Número de habitación** y **Departamento de habitación** corresponden a habitaciones/Room Tags; pueden leerse de habitaciones vinculadas disponibles sin modificar el vínculo. **Nombre de elemento**, **Parámetro de instancia** y **Parámetro de tipo** corresponden al propio elemento o su tipo. En etiquetas multicategoría, estos parámetros no se leen automáticamente del elemento etiquetado.
 - Cada término busca una parte del texto. La comparación ignora mayúsculas y espacios repetidos y normaliza Unicode. Las tildes se conservan: `habitación` y `habitacion` son distintos.
 - **Cualquiera (O)** exige al menos una inclusión. **Todas (Y)** exige todas las inclusiones.
 - Cualquier coincidencia en **Excluir** descarta esa regla, también cuando se utiliza **Cualquiera**.
@@ -30,9 +33,9 @@ Ejemplo: con **Incluir** `baño;accesible`, **Cualquiera** acepta un nombre que 
 
 ### Importar y exportar configuración
 
-**Exportar configuración** guarda un archivo JSON compartible con alcance, orden de reglas, origen, destino y condiciones. **Importar configuración** reemplaza la configuración de la ventana y obliga a generar una nueva vista previa. El archivo no contiene IDs de elementos como identidad de los tipos: en cada proyecto se resuelven los nombres de familia y tipo.
+**Exportar configuración** guarda un archivo JSON compartible con alcance, categoría por regla, orden, origen, destino y condiciones. **Importar configuración** reemplaza la configuración de la ventana y obliga a generar una nueva vista previa. Los tipos se resuelven en cada proyecto por categoría y nombres de familia/tipo; el ID de categoría incorporada evita depender del idioma visible de Revit.
 
-El formato `kebimsky.type-rules` usa la versión `1`. Los archivos malformados, versiones desconocidas y configuraciones no válidas se rechazan. Si el destino no está cargado, tiene coincidencias ambiguas o no es compatible con un elemento, la vista previa lo indica; la herramienta no carga familias automáticamente.
+El formato `kebimsky.type-rules` exporta la versión `2` y admite importar la versión `1`. Las reglas antiguas deducen su categoría cuando las familias cargadas permiten identificarla sin ambigüedad; en caso contrario debe elegirla antes de analizar o exportar. Los archivos malformados y versiones desconocidas se rechazan. Si el destino no está cargado, tiene coincidencias ambiguas o no es compatible con un elemento, la vista previa lo indica; la herramienta no carga familias automáticamente. El ejemplo CSRT se mantiene en versión 1 para comprobar esa compatibilidad.
 
 ## Limpiar etiquetas ?
 
@@ -49,9 +52,9 @@ La limpieza está limitada a **etiquetas de habitaciones de la vista activa**. L
 
 ## Comportamiento y límites
 
-- Cambiar reglas, alcance u opciones invalida la vista previa. Se vuelve a comprobar el modelo al aplicar.
+- Cambiar reglas, alcance u opciones invalida la vista previa. Editar el documento también invalida la revisión del cambio de tipos. Se vuelve a comprobar el modelo al aplicar. Los filtros de lectura, checks y la navegación no cambian el conjunto revisado.
 - Se conservan los elementos fuera del alcance seleccionado. No se modifican documentos vinculados ni se guarda o sincroniza automáticamente el RVT.
-- Se usa el cambio de tipo nativo de Revit. No se crean parámetros ni se remapean parámetros incompatibles entre familias; revise el resultado cuando las familias tengan esquemas diferentes.
+- Se usa el cambio de tipo nativo de Revit. Se comprueban posición, fijación y, en Room Tags e IndependentTags, referencias y líneas directrices antes/después; si no se conservan, se revierte el lote. No se crean parámetros ni se remapean parámetros incompatibles entre familias; revise el resultado cuando las familias tengan esquemas diferentes.
 - Las operaciones se agrupan para deshacerlas como una sola acción. Si Revit rechaza una modificación o el borrado incluye dependientes ajenos a la selección revisada, se revierte la operación.
 - La compatibilidad de un tipo depende de Revit y de las restricciones del modelo, incluidos grupos, hospedaje y propiedad en modelos colaborativos.
 - La compilación y las pruebas automatizadas no sustituyen una validación funcional en Revit. **La ejecución de estas dos herramientas dentro de Revit queda pendiente hasta que se documente una prueba con un modelo.**

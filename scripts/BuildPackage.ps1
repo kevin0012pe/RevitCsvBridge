@@ -40,12 +40,15 @@ if ($LASTEXITCODE -ne 0) { throw 'Falló la restauración de dependencias para l
 # Remove stale copy-local dependencies before collecting a new release payload.
 & dotnet clean $addinProject -c $configuration -p:DeployAddin=false @revitBuildArguments --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Falló la limpieza de la compilación anterior.' }
-& dotnet build $addinProject -c $configuration --no-restore -p:DeployAddin=false -p:RestoreLockedMode=true ('-p:Version=' + $Version) @revitBuildArguments --nologo
+# Packages omit debug symbols and the machine-specific PDB paths inside their DLLs.
+& dotnet build $addinProject -c $configuration --no-restore -p:DeployAddin=false -p:RestoreLockedMode=true -p:DebugType=None -p:DebugSymbols=false ('-p:Version=' + $Version) @revitBuildArguments --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación.' }
 & dotnet run --project (Join-Path $projectRoot 'tests\RevitCsvBridge.Core.Tests\RevitCsvBridge.Core.Tests.csproj') -c Release -f $testFramework --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas del núcleo.' }
 & dotnet run --project (Join-Path $projectRoot 'tools\UiSmoke\UiSmoke.csproj') -c Release ('-p:RevitVersion=' + $RevitVersion) -- (Join-Path $projectRoot ('artifacts\ui-check\Revit' + $RevitVersion))
 if ($LASTEXITCODE -ne 0) { throw 'Falló la comprobación de interfaz.' }
+& dotnet run --project (Join-Path $projectRoot 'tools\ElementToolsUiSmoke\ElementToolsUiSmoke.csproj') -c Release -- (Join-Path $projectRoot ('artifacts\element-tools-ui\Revit' + $RevitVersion))
+if ($LASTEXITCODE -ne 0) { throw 'Falló la comprobación de las herramientas de elementos y membretes.' }
 
 $outputPath = Join-Path $projectRoot ('src\Kebimsky\bin\' + $configuration)
 $payloadFiles = @(Get-ChildItem -LiteralPath $outputPath -Filter '*.dll' -File |
@@ -67,9 +70,10 @@ foreach ($file in $payloadFiles) {
     if ($file.Name -eq 'Nice3point.Revit.Extensions.dll') { throw 'No se permite distribuir la dependencia retirada que entra en conflicto con RevitLookup.' }
     Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $payloadPath $file.Name)
 }
-foreach ($name in @('README.md', 'TESTING.md', 'LICENSE-TEMPLATE.md')) {
+foreach ($name in @('README.md', 'TESTING.md', 'ELEMENTOS.md', 'MEMBRETES.md', 'LICENSE-TEMPLATE.md')) {
     Copy-Item -LiteralPath (Join-Path $projectRoot $name) -Destination (Join-Path $packageRoot $name)
 }
+Copy-Item -LiteralPath (Join-Path $projectRoot 'configs') -Destination (Join-Path $packageRoot 'configs') -Recurse
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install.ps1') -Destination (Join-Path $packageRoot 'Install.ps1')
 Copy-Item -LiteralPath (Join-Path $projectRoot 'src\Kebimsky\Kebimsky.addin') -Destination (Join-Path $packageRoot 'Kebimsky.addin')
 Copy-Item -LiteralPath (Join-Path $projectRoot ('src\Kebimsky\' + $lockFileName)) -Destination (Join-Path $packageRoot 'packages.lock.json')

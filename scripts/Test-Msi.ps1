@@ -287,7 +287,8 @@ try {
     [void](New-Item -ItemType Directory -Path $verificationRoot -Force)
     # OneDrive folders carry ReparsePoint without redirecting to another directory.
     Assert-Msi ([string]::IsNullOrEmpty([string](Get-Item -LiteralPath $verificationRoot).LinkType)) 'la carpeta de verificacion no puede ser un enlace.'
-    $inspectionDirectory = Join-Path $verificationRoot ([IO.Path]::GetFileNameWithoutExtension($resolvedMsi) + '-' + [Guid]::NewGuid().ToString('N'))
+    # SetupAPI and expand.exe require short paths even on systems with long paths enabled.
+    $inspectionDirectory = Join-Path $verificationRoot ([Guid]::NewGuid().ToString('N'))
     [void](New-Item -ItemType Directory -Path $inspectionDirectory)
     $extractedDirectory = Join-Path $inspectionDirectory 'files'
     [void](New-Item -ItemType Directory -Path $extractedDirectory)
