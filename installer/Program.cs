@@ -16,6 +16,8 @@ internal static class Program
 {
     // Keep this identity for every single-user release for Revit 2023.
     internal static readonly Guid UpgradeCode = new("8AB449E1-4419-4E66-9E35-CC586C404709");
+    private static readonly Guid CombinedUpgradeCode = new("6E7EBE17-9CAF-4C9D-B8D0-66CB061518EE");
+    private static readonly Guid LegacySuiteUpgradeCode = new("A09D5595-B2E4-4BE1-ABBE-5EC32C2DDD2B");
     private static Guid GetUpgradeCode(int revitVersion) => revitVersion switch
     {
         2023 => UpgradeCode,
@@ -28,48 +30,43 @@ internal static class Program
 
     public static int Main(string[] args)
     {
+        string? temporaryStaging = null;
         try
         {
             var options = Options.Parse(args);
             var package = Package.Read(options.PackageDirectory);
-            var upgradeCode = GetUpgradeCode(package.RevitVersion);
+            var packages = new List<Package> { package };
+            if (options.Revit2025PackageDirectory != null)
+            {
+                var revit2025 = Package.Read(options.Revit2025PackageDirectory);
+                if (package.RevitVersion != 2023 || revit2025.RevitVersion != 2025 || package.Version != revit2025.Version)
+                    throw new InvalidDataException("El MSI combinado requiere paquetes de la misma versión de Kebimsky para Revit 2023 y 2025.");
+                packages.Add(revit2025);
+            }
+
+            var combined = packages.Count == 2;
+            var upgradeCode = combined ? CombinedUpgradeCode : GetUpgradeCode(package.RevitVersion);
             if (IoFile.Exists(options.OutputFile))
                 throw new IOException("El MSI de destino ya existe. Use otra versión o una ruta nueva.");
 
             Directory.CreateDirectory(Path.GetDirectoryName(options.OutputFile)!);
             var staging = Path.Combine(AppContext.BaseDirectory, "staging", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(staging);
-            var manifestPath = Path.Combine(staging, "Kebimsky.addin");
-            package.Manifest.Root!.Element("AddIn")!.Element("Assembly")!.Value =
-                $"Kebimsky/{package.Version}/Kebimsky.dll";
-            using (var writer = XmlWriter.Create(manifestPath, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = true }))
-                package.Manifest.Save(writer);
-
+            if (combined) temporaryStaging = staging;
             // Resolve only the pinned, local .NET tool manifest copied next to this authoring application.
             Environment.CurrentDirectory = AppContext.BaseDirectory;
             WixExtension.UI.PreferredVersion = "4.0.6";
 
             var targetFiles = new Dictionary<string, string>(StringComparer.Ordinal);
-            var payload = new List<WixEntity>();
-            foreach (var file in package.Files)
-            {
-                var relativeTarget = $"Kebimsky/{package.Version}/{file.Name}";
-                payload.Add(CreateFile(file.Path, relativeTarget, targetFiles, staging));
-            }
-            var documents = package.Documentation.Select(file => new ContentFile(file, $"Documentation/{Path.GetFileName(file)}")).ToList();
-            documents.AddRange(Directory.EnumerateFiles(package.LicensesDirectory, "*", SearchOption.AllDirectories)
-                .Select(file => new ContentFile(file, "Documentation/licenses/" + Path.GetRelativePath(package.LicensesDirectory, file).Replace('\\', '/'))));
-            payload.AddRange(CreateContentDirectories(documents, $"Kebimsky/{package.Version}", targetFiles, staging));
-
-            var rootManifest = new WixFile(new Id(ManifestFileId), manifestPath);
-            targetFiles.Add(ManifestFileId, "Kebimsky.addin");
-            var project = new Project($"Kebimsky Tools para Revit {package.RevitVersion}",
-                new Dir(new Id($"Revit{package.RevitVersion}Addins"), $@"%AppDataFolder%\Autodesk\Revit\Addins\{package.RevitVersion}",
-                    rootManifest,
-                    new Dir(new Id("ProductDirectory"), "Kebimsky",
-                        new Dir(new Id("PayloadVersionDirectory"), package.Version, payload.ToArray()))),
+            var yearDirectories = packages.Select(item => CreateYearDirectory(item, targetFiles, staging, combined)).ToArray();
+            var root = combined
+                ? new Dir(new Id("RevitAddins"), @"%AppDataFolder%\Autodesk\Revit\Addins", yearDirectories)
+                : yearDirectories[0];
+            var years = combined ? "2023 y 2025" : package.RevitVersion.ToString();
+            var project = new Project($"Kebimsky Tools para Revit {years}",
+                root,
                 new Property("MSIRESTARTMANAGERCONTROL", "DisableShutdown"),
-                new Property("WIXUI_EXITDIALOGOPTIONALTEXT", $"El complemento se cargará al abrir Revit {package.RevitVersion}. Guarde su trabajo y reinicie Revit manualmente cuando esté listo."),
+                new Property("WIXUI_EXITDIALOGOPTIONALTEXT", $"El complemento se cargará al abrir Revit {years}. Guarde su trabajo y reinicie Revit manualmente cuando esté listo."),
                 new Property("ARPCOMMENTS", "Instalación para el usuario actual. Cierre Revit antes de actualizar, reparar o desinstalar."))
             {
                 GUID = upgradeCode,
@@ -90,13 +87,18 @@ internal static class Program
                 },
                 OutDir = Path.GetDirectoryName(options.OutputFile),
                 OutFileName = Path.GetFileNameWithoutExtension(options.OutputFile),
-                PreserveTempFiles = true,
+                PreserveTempFiles = !combined,
                 ControlPanelInfo = { Manufacturer = "Kebimsky Tools" }
             };
 
             // Keep native Windows Installer dialogs and omit the default WiX sample license.
             project.RemoveDialogsBetween(NativeDialogs.WelcomeDlg, NativeDialogs.CustomizeDlg);
-            project.WixSourceGenerated += document => ConfigureComponents(document, targetFiles, options.MsiVersion, package.RevitVersion, upgradeCode);
+            project.WixSourceGenerated += document =>
+            {
+                var packageNode = document.Descendants().Single(element => element.Name.LocalName == "Package");
+                ConfigureComponents(packageNode, targetFiles, options.MsiVersion, packages.Select(item => item.RevitVersion).ToArray(), upgradeCode);
+                if (combined) ConfigureCombinedUpgrade(packageNode, options.MsiVersion);
+            };
             var built = project.BuildMsi();
             if (!IoFile.Exists(built) || !Path.GetFullPath(built).Equals(options.OutputFile, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("WiX no generó el MSI solicitado.");
@@ -109,6 +111,43 @@ internal static class Program
             Console.Error.WriteLine("No se pudo crear el MSI: " + error);
             return 1;
         }
+        finally
+        {
+            if (temporaryStaging != null)
+            {
+                try { Directory.Delete(temporaryStaging, recursive: true); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    Console.Error.WriteLine("No se pudo limpiar la carpeta temporal del MSI: " + error.Message);
+                }
+            }
+        }
+    }
+
+    private static string ManifestId(int year, bool combined) => combined ? ManifestFileId + year : ManifestFileId;
+
+    private static Dir CreateYearDirectory(Package package, Dictionary<string, string> targets, string staging, bool combined)
+    {
+        var year = package.RevitVersion;
+        var scope = combined ? $"Revit{year}/" : "";
+        var target = scope + $"Kebimsky/{package.Version}";
+        var payload = package.Files.Select(file => (WixEntity)CreateFile(file.Path, $"{target}/{file.Name}", targets, staging)).ToList();
+        var documents = package.Documentation.Select(file => new ContentFile(file, $"Documentation/{Path.GetFileName(file)}")).ToList();
+        documents.AddRange(Directory.EnumerateFiles(package.LicensesDirectory, "*", SearchOption.AllDirectories)
+            .Select(file => new ContentFile(file, "Documentation/licenses/" + Path.GetRelativePath(package.LicensesDirectory, file).Replace('\\', '/'))));
+        payload.AddRange(CreateContentDirectories(documents, target, targets, staging));
+
+        var manifestId = ManifestId(year, combined);
+        var manifestPath = Path.Combine(staging, manifestId + ".addin");
+        package.Manifest.Root!.Element("AddIn")!.Element("Assembly")!.Value = $"Kebimsky/{package.Version}/Kebimsky.dll";
+        using (var writer = XmlWriter.Create(manifestPath, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = true }))
+            package.Manifest.Save(writer);
+        targets.Add(manifestId, scope + "Kebimsky.addin");
+        var suffix = combined ? year.ToString() : "";
+        return new Dir(new Id($"Revit{year}Addins"), combined ? year.ToString() : $@"%AppDataFolder%\Autodesk\Revit\Addins\{year}",
+            new WixFile(new Id(manifestId), manifestPath),
+            new Dir(new Id("ProductDirectory" + suffix), "Kebimsky",
+                new Dir(new Id("PayloadVersionDirectory" + suffix), package.Version, payload.ToArray())));
     }
 
     private static WixFile CreateFile(string source, string relativeTarget, Dictionary<string, string> targets, string staging)
@@ -136,16 +175,15 @@ internal static class Program
         }
     }
 
-    private static void ConfigureComponents(XDocument document, IReadOnlyDictionary<string, string> targetFiles, Version msiVersion,
-        int revitVersion, Guid upgradeCode)
+    private static void ConfigureComponents(XElement package, IReadOnlyDictionary<string, string> targetFiles, Version msiVersion,
+        int[] years, Guid upgradeCode)
     {
-        var package = document.Descendants().Single(element => element.Name.LocalName == "Package");
         var ns = package.Name.Namespace;
-        var addinsDirectory = package.Descendants(ns + "Directory").Single(element => (string?)element.Attribute("Id") == $"Revit{revitVersion}Addins");
-        var registryKey = revitVersion == 2023
-            ? @"Software\Kebimsky\Installer\Components"
-            : $@"Software\Kebimsky\Installer\Revit{revitVersion}\Components";
-        var sharedDirectories = addinsDirectory.AncestorsAndSelf().ToHashSet();
+        var combined = years.Length == 2;
+        var yearRoots = years.ToDictionary(
+            year => package.Descendants(ns + "Directory").Single(element => (string?)element.Attribute("Id") == $"Revit{year}Addins"),
+            year => year);
+        var sharedDirectories = yearRoots.Keys.SelectMany(directory => directory.AncestorsAndSelf()).ToHashSet();
         foreach (var component in package.Descendants(ns + "Component").ToArray())
         {
             var file = component.Elements(ns + "File").SingleOrDefault();
@@ -156,6 +194,10 @@ internal static class Program
                 component.Remove();
                 continue;
             }
+            var year = yearRoots[component.Ancestors(ns + "Directory").First(yearRoots.ContainsKey)];
+            var registryKey = combined
+                ? $@"Software\Kebimsky\Installer\Combined\Revit{year}\Components"
+                : year == 2023 ? @"Software\Kebimsky\Installer\Components" : $@"Software\Kebimsky\Installer\Revit{year}\Components";
             var id = file?.Attribute("Id")?.Value;
             var identity = id != null ? targetFiles[id] : "directory:" + component.Parent!.Attribute("Id")!.Value;
             component.SetAttributeValue("Guid", StableGuid(upgradeCode, "component:" + identity).ToString("B").ToUpperInvariant());
@@ -164,7 +206,7 @@ internal static class Program
             component.Elements(ns + "RegistryKey").Remove();
             component.Elements(ns + "RegistryValue").Remove();
             // A versioned manifest replaces an older manual (unversioned) registration on the first MSI install.
-            if (id == ManifestFileId && file != null)
+            if (id == ManifestId(year, combined) && file != null)
                 file.SetAttributeValue("DefaultVersion", msiVersion + ".0");
             component.Add(new XElement(ns + "RegistryValue",
                 new XAttribute("Root", "HKCU"),
@@ -179,6 +221,43 @@ internal static class Program
             throw new InvalidDataException("El MSI no debe ejecutar acciones personalizadas.");
     }
 
+    private static void ConfigureCombinedUpgrade(XElement package, Version version)
+    {
+        var ns = package.Name.Namespace;
+        var feature = package.Elements(ns + "Feature").Single();
+        feature.SetAttributeValue("Title", "Kebimsky para Revit 2023 y 2025");
+        feature.SetAttributeValue("AllowAbsent", "no");
+        feature.SetAttributeValue("AllowAdvertise", "no");
+
+        package.Add(new XElement(ns + "Launch",
+            new XAttribute("Condition", "NOT ALLUSERS"),
+            new XAttribute("Message", "Este instalador es para el usuario actual.")));
+
+        foreach (var year in new[] { 2023, 2025 })
+        {
+            package.Add(new XElement(ns + "Upgrade", new XAttribute("Id", GetUpgradeCode(year).ToString("B")),
+                new XElement(ns + "UpgradeVersion",
+                    new XAttribute("Minimum", "0.0.0"), new XAttribute("IncludeMinimum", "yes"),
+                    new XAttribute("Maximum", version), new XAttribute("IncludeMaximum", "yes"),
+                    new XAttribute("MigrateFeatures", "no"), new XAttribute("Property", $"KEBIMSKY{year}OLD")),
+                new XElement(ns + "UpgradeVersion",
+                    new XAttribute("Minimum", version), new XAttribute("IncludeMinimum", "no"),
+                    new XAttribute("OnlyDetect", "yes"), new XAttribute("Property", $"KEBIMSKY{year}NEW"))));
+            package.Add(new XElement(ns + "Launch",
+                new XAttribute("Condition", $"Installed OR NOT KEBIMSKY{year}NEW"),
+                new XAttribute("Message", $"Existe una versión más reciente de Kebimsky para Revit {year}.")));
+        }
+
+        // The older suite also owns Ocultar niveles vinculados. It must not be removed by this MSI.
+        package.Add(new XElement(ns + "Upgrade", new XAttribute("Id", LegacySuiteUpgradeCode.ToString("B")),
+            new XElement(ns + "UpgradeVersion",
+                new XAttribute("Minimum", "0.0.0"), new XAttribute("IncludeMinimum", "yes"),
+                new XAttribute("OnlyDetect", "yes"), new XAttribute("Property", "KEBIMSKYOLDSUITE"))));
+        package.Add(new XElement(ns + "Launch",
+            new XAttribute("Condition", "Installed OR NOT KEBIMSKYOLDSUITE"),
+            new XAttribute("Message", "Está instalada la suite anterior de Kebimsky con Ocultar niveles vinculados. Este MSI no puede compartir sus manifiestos.")));
+    }
+
     private static Guid StableGuid(Guid upgradeCode, string name)
     {
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(upgradeCode + ":" + name))[..16];
@@ -187,24 +266,27 @@ internal static class Program
 
     private sealed record ContentFile(string Source, string Target);
 
-    private sealed record Options(string PackageDirectory, string OutputFile, Version MsiVersion)
+    private sealed record Options(string PackageDirectory, string OutputFile, Version MsiVersion, string? Revit2025PackageDirectory)
     {
         public static Options Parse(string[] args)
         {
-            if (args.Length != 6)
-                throw new ArgumentException("Uso: --package <carpeta> --output <archivo.msi> --msi-version <mayor.menor.compilación>");
+            if (args.Length is not (6 or 8))
+                throw new ArgumentException("Uso: --package <carpeta> --output <archivo.msi> --msi-version <mayor.menor.compilación> [--revit2025-package <carpeta>]");
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var index = 0; index < args.Length; index += 2)
                 if (!values.TryAdd(args[index], args[index + 1]))
                     throw new ArgumentException("Argumento duplicado: " + args[index]);
-            if (values.Count != 3 || !values.TryGetValue("--package", out var package) || !values.TryGetValue("--output", out var output) ||
+            if (!values.TryGetValue("--package", out var package) || !values.TryGetValue("--output", out var output) ||
                 !values.TryGetValue("--msi-version", out var version) || !Regex.IsMatch(version, @"^\d+\.\d+\.\d+$") ||
                 !System.Version.TryParse(version, out var numeric) || numeric.Major > 255 || numeric.Minor > 255 || numeric.Build > 65535)
                 throw new ArgumentException("Se requiere una versión MSI numérica de tres campos, con máximos 255.255.65535.");
+            if (!values.TryGetValue("--revit2025-package", out var revit2025Package) && args.Length == 8)
+                throw new ArgumentException("Argumento opcional no admitido. Utilice --revit2025-package.");
             var outputPath = Path.GetFullPath(output);
             if (!Path.GetExtension(outputPath).Equals(".msi", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("El archivo de destino debe tener extensión .msi.");
-            return new Options(Path.GetFullPath(package), outputPath, numeric);
+            return new Options(Path.GetFullPath(package), outputPath, numeric,
+                revit2025Package == null ? null : Path.GetFullPath(revit2025Package));
         }
     }
 

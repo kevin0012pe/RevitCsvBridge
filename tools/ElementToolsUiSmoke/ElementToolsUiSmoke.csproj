@@ -16,6 +16,7 @@
     <Reference Include="System.Runtime.Serialization" />
     <ProjectReference Include="../../src/RevitCsvBridge.Core/RevitCsvBridge.Core.csproj" />
     <Compile Include="../../src/Kebimsky/Views/TypeChangeWindow.xaml.cs" Link="Views/TypeChangeWindow.xaml.cs" />
+    <Compile Include="../../src/Kebimsky/Views/WpfWindowResources.cs" Link="Views/WpfWindowResources.cs" />
     <Compile Include="../../src/Kebimsky/Views/RoomTagCleanupWindow.xaml.cs" Link="Views/RoomTagCleanupWindow.xaml.cs" />
     <Page Include="../../src/Kebimsky/Views/TypeChangeWindow.xaml" Link="Views/TypeChangeWindow.xaml" />
     <Page Include="../../src/Kebimsky/Views/RoomTagCleanupWindow.xaml" Link="Views/RoomTagCleanupWindow.xaml" />

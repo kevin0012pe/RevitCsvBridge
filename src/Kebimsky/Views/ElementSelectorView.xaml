@@ -1,0 +1,344 @@
+<Window x:Class="Kebimsky.Views.ElementSelectorView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Kebimsky · Seleccionar elementos" Width="1110" Height="700"
+    MinWidth="875" MinHeight="580" WindowStartupLocation="CenterOwner"
+    FontFamily="Segoe UI" FontSize="13" Background="#F3F5F8" Foreground="#203344"
+    UseLayoutRounding="True">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
+        <SolidColorBrush x:Key="Accent" Color="#176C9A"/>
+        <SolidColorBrush x:Key="Muted" Color="#536C7C"/>
+        <SolidColorBrush x:Key="Outline" Color="#D9E1E8"/>
+
+        <Style x:Key="Section" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Outline}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="12"/>
+        </Style>
+        <Style x:Key="SectionTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="MinHeight" Value="30"/>
+            <Setter Property="Padding" Value="9,4"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style x:Key="SelectButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="{StaticResource Accent}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Padding" Value="5,4"/>
+            <Setter Property="MaxDropDownHeight" Value="320"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="ChoiceList" TargetType="ListBox">
+            <Setter Property="BorderBrush" Value="{StaticResource Outline}"/>
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        </Style>
+        <DataTemplate x:Key="CheckChoice">
+            <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" Margin="2,3"
+                      AutomationProperties.Name="{Binding Label}" ToolTip="{Binding Label}">
+                <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+            </CheckBox>
+        </DataTemplate>
+        <DataTemplate x:Key="GroupEditorTemplate">
+            <Border BorderBrush="{StaticResource Outline}" BorderThickness="1" Background="#FAFCFD"
+                    CornerRadius="4" Padding="8" Margin="0,0,0,5">
+                <StackPanel>
+                    <WrapPanel>
+                        <CheckBox IsChecked="{Binding MatchAll}" VerticalAlignment="Center"
+                                  Margin="0,0,8,5" AutomationProperties.Name="Modo de coincidencia del grupo"
+                                  ToolTip="Marque para exigir todas las condiciones. Desmarque para exigir cualquiera.">
+                            <TextBlock>
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Text" Value="Todas (Y)"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding MatchAll}" Value="False">
+                                                <Setter Property="Text" Value="Cualquiera (O)"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </CheckBox>
+                        <Button Content="+ Condición" Command="{Binding AddConditionCommand}" Margin="0,0,5,5"/>
+                        <Button Content="+ Grupo" Command="{Binding AddGroupCommand}" Margin="0,0,5,5"/>
+                        <Button Content="Quitar grupo" Command="{Binding RemoveCommand}" Margin="0,0,0,5"
+                                Visibility="{Binding IsNested, Converter={StaticResource BoolVisibility}}"/>
+                    </WrapPanel>
+                    <ItemsControl ItemsSource="{Binding Children}"/>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+        <DataTemplate x:Key="ConditionEditorTemplate">
+            <Border BorderBrush="{StaticResource Outline}" BorderThickness="0,1,0,0" Padding="0,6" Margin="0,2,0,0">
+                <StackPanel>
+                    <ComboBox ItemsSource="{Binding Parameters}" SelectedItem="{Binding Parameter}"
+                              IsSynchronizedWithCurrentItem="False" DisplayMemberPath="Label"
+                              AutomationProperties.Name="Parámetro de la condición"/>
+                    <WrapPanel Margin="0,5,0,0">
+                        <ComboBox Width="172" ItemsSource="{Binding Operators}" SelectedValuePath="Value"
+                                  SelectedValue="{Binding Operator}" DisplayMemberPath="Label"
+                                  AutomationProperties.Name="Operador de la condición" Margin="0,0,6,4"/>
+                        <TextBox Width="114" Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="Valor de comparación" Margin="0,0,6,4"
+                                 ToolTip="Use punto decimal para los números. Las comprobaciones de presencia o ausencia prescinden de valor."/>
+                        <CheckBox Content="Aa" IsChecked="{Binding CaseSensitive}" Margin="0,4,6,4"
+                                  ToolTip="Distinguir mayúsculas de minúsculas"
+                                  AutomationProperties.Name="Distinguir mayúsculas de minúsculas"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,6,4"
+                                    Visibility="{Binding IsNumber, Converter={StaticResource BoolVisibility}}">
+                            <TextBlock Text="±" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <TextBox Width="77" Loaded="BindTolerance"
+                                     AutomationProperties.Name="Tolerancia numérica"
+                                     ToolTip="Tolerancia absoluta en la unidad del parámetro. Use 0 para comparar exactamente."/>
+                        </StackPanel>
+                        <Button Content="Quitar" Command="{Binding RemoveCommand}" Margin="0,0,0,4"
+                                AutomationProperties.Name="Quitar condición"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Grid Margin="16,14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Grid Margin="1,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Margin="0,0,14,0">
+                <TextBlock Text="Seleccionar elementos" FontSize="25" FontWeight="SemiBold"/>
+                <TextBlock Style="{StaticResource Hint}" Margin="0,3,0,0"
+                           Text="Combina grupos para formar la selección de Revit."/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="ImportConfigurationButton" Content="Importar configuración"
+                        Command="{Binding ImportConfigurationCommand}" Margin="0,0,6,0"
+                        ToolTip="Cargar un JSON y reemplazar los grupos de esta ventana."/>
+                <Button x:Name="ExportConfigurationButton" Content="Exportar configuración"
+                        Command="{Binding ExportConfigurationCommand}"
+                        ToolTip="Guardar los grupos y filtros en un archivo JSON."/>
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="185"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="4*" MinWidth="277" MaxWidth="360"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="6*" MinWidth="320"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Style="{StaticResource Section}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Grupos de selección" Style="{StaticResource SectionTitle}"/>
+                    <ListBox Grid.Row="1" ItemsSource="{Binding Groups}" SelectedItem="{Binding SelectedGroup, Mode=TwoWay}"
+                             Style="{StaticResource ChoiceList}" AutomationProperties.Name="Grupos de selección">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="4,5" ToolTip="{Binding Name}">
+                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding ModeLabel}" TextWrapping="Wrap" Style="{StaticResource Hint}"/>
+                                    <TextBlock Text="{Binding MatchCountLabel}">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontSize" Value="12"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding MatchCountLabel}" Value="">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <UniformGrid Grid.Row="2" Columns="2" Margin="0,8,0,0">
+                        <Button Content="+ Grupo" Command="{Binding AddGroupCommand}" Margin="0,0,4,0"
+                                AutomationProperties.Name="Agregar grupo de selección"/>
+                        <Button Content="Quitar" Command="{Binding RemoveGroupCommand}"
+                                AutomationProperties.Name="Quitar grupo de selección"/>
+                    </UniformGrid>
+                    <StackPanel Grid.Row="3" DataContext="{Binding SelectedGroup}" Margin="0,13,0,0">
+                        <Label x:Name="GroupNameLabel" Content="Nombre del grupo" Target="{Binding ElementName=GroupName}"
+                               Padding="0,0,0,4"/>
+                        <TextBox x:Name="GroupName" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.LabeledBy="{Binding ElementName=GroupNameLabel}"/>
+                        <Label Content="Estado del grupo" Target="{Binding ElementName=GroupMode}" Padding="0,0,0,4"
+                               Margin="0,8,0,0"/>
+                        <ComboBox x:Name="GroupMode" ItemsSource="{Binding DataContext.GroupModes, RelativeSource={RelativeSource AncestorType=Window}}"
+                                  SelectedValuePath="Value" SelectedValue="{Binding Mode, Mode=TwoWay}" DisplayMemberPath="Label"
+                                  IsEnabled="{Binding CanEdit}" AutomationProperties.Name="Estado del grupo"/>
+                        <Button Content="Resolver referencias" Margin="0,6,0,0" ToolTip="{Binding ReferenceIssue}"
+                                Command="{Binding DataContext.ResolveGroupCommand, RelativeSource={RelativeSource AncestorType=Window}}">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ReferenceIssue}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Border Grid.Column="2" Style="{StaticResource Section}" DataContext="{Binding SelectedGroup}"
+                    IsEnabled="{Binding CanEdit}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="Alcance" Style="{StaticResource SectionTitle}"/>
+                        <ComboBox ItemsSource="{Binding Scopes}" SelectedItem="{Binding Scope, Mode=TwoWay}"
+                                  DisplayMemberPath="Label" AutomationProperties.Name="Alcance del grupo">
+                            <ComboBox.ItemContainerStyle>
+                                <Style TargetType="ComboBoxItem">
+                                    <Setter Property="IsEnabled" Value="{Binding IsAvailable}"/>
+                                </Style>
+                            </ComboBox.ItemContainerStyle>
+                        </ComboBox>
+                        <TextBlock Text="{Binding ScopeDetails}" Margin="0,6,0,0" Style="{StaticResource Hint}"/>
+                    </StackPanel>
+                    <Grid Grid.Row="1" Margin="0,9,0,0"
+                          Visibility="{Binding ShowsViews, Converter={StaticResource BoolVisibility}}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="68"/>
+                        </Grid.RowDefinitions>
+                        <DockPanel Margin="0,0,0,4">
+                            <Label Content="Buscar vista" Padding="0,0,7,0" VerticalAlignment="Center"
+                                   Target="{Binding ElementName=ViewSearch}"/>
+                            <TextBox x:Name="ViewSearch" Text="{Binding ViewSearch, UpdateSourceTrigger=PropertyChanged}"/>
+                        </DockPanel>
+                        <ListBox Grid.Row="1" ItemsSource="{Binding Views}" ItemTemplate="{StaticResource CheckChoice}"
+                                 Style="{StaticResource ChoiceList}" AutomationProperties.Name="Vistas del grupo"/>
+                    </Grid>
+                    <StackPanel Grid.Row="2" Margin="0,6,0,4">
+                        <TextBlock Text="Categorías" Style="{StaticResource SectionTitle}"/>
+                        <DockPanel Margin="0,0,0,6">
+                            <Label Content="Buscar categoría" Padding="0,0,7,0" VerticalAlignment="Center"
+                                   Target="{Binding ElementName=CategorySearch}"/>
+                            <TextBox x:Name="CategorySearch" Text="{Binding CategorySearch, UpdateSourceTrigger=PropertyChanged}"/>
+                        </DockPanel>
+                        <WrapPanel>
+                            <Button Content="Marcar lista" Command="{Binding MarkCategoriesCommand}" Margin="0,0,4,4"
+                                    Padding="3,4" MinHeight="27"
+                                    ToolTip="Marcar las categorías que aparecen en la lista."/>
+                            <Button Content="Marcar etiquetas" Command="{Binding MarkTagsCommand}" Margin="0,0,4,4"
+                                    Padding="3,4" MinHeight="27"
+                                    ToolTip="Marcar todas las categorías de etiquetas del alcance."/>
+                            <Button Content="Limpiar" Command="{Binding ClearCategoriesCommand}" Margin="0,0,0,4"
+                                    Padding="3,4" MinHeight="27"
+                                    AutomationProperties.Name="Limpiar categorías marcadas"/>
+                        </WrapPanel>
+                    </StackPanel>
+                    <ListBox Grid.Row="3" ItemsSource="{Binding Categories}" ItemTemplate="{StaticResource CheckChoice}"
+                             Style="{StaticResource ChoiceList}" AutomationProperties.Name="Categorías del grupo"/>
+                    <TextBlock Grid.Row="4" Text="{Binding CategorySummary}" Margin="0,6,0,0" Style="{StaticResource Hint}"/>
+                </Grid>
+            </Border>
+
+            <Border Grid.Column="4" Style="{StaticResource Section}" DataContext="{Binding SelectedGroup}"
+                    IsEnabled="{Binding CanEdit}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="Filtros de parámetros" Style="{StaticResource SectionTitle}"/>
+                        <TextBlock Text="Analiza las categorías para ver sus parámetros y los del elemento etiquetado."
+                                   Style="{StaticResource Hint}" Margin="0,0,0,8"/>
+                        <DockPanel Margin="0,0,0,8">
+                            <Button x:Name="ExampleButton" DockPanel.Dock="Right" Content="Tomar ejemplo"
+                                    Margin="6,0,0,0" ToolTip="Elige un elemento en Revit para crear un grupo o completar el grupo vacío."
+                                    Command="{Binding DataContext.ExampleCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                            <ComboBox x:Name="ExampleModeBox"
+                                      ItemsSource="{Binding DataContext.ExampleOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                      SelectedValuePath="Value" DisplayMemberPath="Label"
+                                      SelectedValue="{Binding DataContext.ExampleMode, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"
+                                      AutomationProperties.Name="Qué tomar del elemento de ejemplo"/>
+                        </DockPanel>
+                        <WrapPanel Margin="0,0,0,6">
+                            <Button Content="Analizar parámetros" Command="{Binding AnalyzeCommand}" Margin="0,0,6,4"/>
+                            <Button Content="Limpiar filtros" Command="{Binding ClearFiltersCommand}" Margin="0,0,0,4"/>
+                        </WrapPanel>
+                    </StackPanel>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ContentControl Content="{Binding Filters}"/>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <Grid Grid.Row="2" Margin="0,11,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Margin="2,0,12,0" VerticalAlignment="Center">
+                <ScrollViewer MaxHeight="56" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Margin="0,3,0,0"
+                               AutomationProperties.LiveSetting="Polite"/>
+                </ScrollViewer>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="Contar coincidencias" Command="{Binding CountCommand}" Margin="0,0,6,0"/>
+                <Button x:Name="PreviewButton" Content="Vista previa" Command="{Binding PreviewCommand}" Margin="0,0,12,0"/>
+                <ComboBox x:Name="ApplicationModeBox" Width="165" MinHeight="30" Margin="0,0,6,0"
+                          ItemsSource="{Binding ApplicationModes}" SelectedValuePath="Value" DisplayMemberPath="Label"
+                          SelectedValue="{Binding ApplicationMode, Mode=TwoWay}"
+                          AutomationProperties.Name="Operación sobre la selección actual"
+                          ToolTip="Elige cómo aplicar las coincidencias a la selección actual de Revit."/>
+                <Button Content="Seleccionar en Revit" Command="{Binding SelectCommand}"
+                        Style="{StaticResource SelectButton}" Margin="0,0,6,0"
+                        ToolTip="Revit resalta en azul los elementos de la selección que aparecen en la vista."/>
+                <Button Content="Cancelar" IsCancel="True"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

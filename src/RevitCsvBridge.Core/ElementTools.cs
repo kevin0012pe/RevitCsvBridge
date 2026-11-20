@@ -193,14 +193,6 @@ namespace RevitCsvBridge.Core
         }
     }
 
-    public sealed class RoomTagCleanupOptions
-    {
-        public bool OnlyQuestionMarks { get; set; } = true;
-        public bool ContainsQuestionMark { get; set; }
-        public bool Orphaned { get; set; } = true;
-        public bool MissingRoom { get; set; } = true;
-    }
-
     public static class RoomTagText
     {
         public static bool IsOnlyQuestionMarks(string text)
@@ -253,5 +245,6 @@ namespace RevitCsvBridge.Core
         public string Destination { get; set; } = "";
         public string Status { get; set; } = "";
         public string Reason { get; set; } = "";
+        public string Warning { get; set; } = "";
     }
 }

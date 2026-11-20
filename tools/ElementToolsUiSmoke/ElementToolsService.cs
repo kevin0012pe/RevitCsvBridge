@@ -3,11 +3,13 @@ using RevitCsvBridge.Core;
 namespace Kebimsky.Services;
 
 // Test double only: no Revit reference, no writes to any model.
-public sealed class ElementToolsService : ITypeChangeSession
+public sealed class ElementToolsService : ITypeChangeSession, ITagCleanupSession
 {
     public const long RoomTags = -2000480;
     public const long MultiCategoryTags = -2005020;
     public const long Doors = -2000014;
+    public const long DoorTags = -2000460;
+    public const long RailingTags = -2000134;
     private TaskCompletionSource<List<ElementOperationRow>>? _pendingPreview;
     private TypeChangeConfiguration? _pendingConfiguration;
     public string DocumentTitle => "Modelo de prueba · sin conexión con Revit";
@@ -18,6 +20,7 @@ public sealed class ElementToolsService : ITypeChangeSession
     public int ChangePreviewCalls { get; private set; }
     public int CleanupPreviewCalls { get; private set; }
     public TypeChangeConfiguration? LastConfiguration { get; private set; }
+    public CleanupRuleConfiguration? LastCleanupConfiguration { get; private set; }
     public bool ReturnNoChanges { get; set; }
     public bool DelayNextPreview { get; set; }
     public ElementTypeChoice? PickResult { get; set; }
@@ -115,17 +118,49 @@ public sealed class ElementToolsService : ITypeChangeSession
     public int ApplyChanges(TypeChangeConfiguration configuration, IList<ElementOperationRow> rows)
         => throw new InvalidOperationException("La prueba visual no ejecuta cambios.");
 
-    public List<ElementOperationRow> PreviewCleanup(RoomTagCleanupOptions options)
+    Task<List<ElementTypeChoice>> ITagCleanupSession.GetTypesAsync() => Task.FromResult(new List<ElementTypeChoice>
     {
+        new() { CategoryId = RoomTags, Category = "Etiquetas de habitación", Family = "Etiqueta de habitación", Type = "Número" },
+        new() { CategoryId = DoorTags, Category = "Etiquetas de puerta", Family = "Etiqueta de puerta", Type = "Marca" },
+        new() { CategoryId = RailingTags, Category = "Etiquetas de baranda", Family = "Etiqueta de baranda", Type = "Marca" }
+    });
+
+    public Task<List<TagCleanupRow>> PreviewAsync(CleanupRuleConfiguration configuration)
+    {
+        LastCleanupConfiguration = CleanupRuleStore.Deserialize(CleanupRuleStore.Serialize(configuration));
         CleanupPreviewCalls++;
-        return new List<ElementOperationRow>
+        bool railingMatches = configuration.Rules.Any(rule =>
+            rule.Match(RailingTags, "Etiqueta de baranda", "Marca", "101 ?", false) != CleanupCriterion.None);
+        return Task.FromResult(new List<TagCleanupRow>
         {
-            new() { Selected = true, Id = "123460", UniqueId = "tag-3", ElementName = "?", Source = "?", Status = "Por eliminar", Reason = "Solo interrogantes" },
-            new() { Id = "123461", UniqueId = "tag-4", ElementName = "101 OFICINA", Source = "101 OFICINA", Status = "Conservar", Reason = "Etiqueta válida" },
-            new() { Id = "123462", UniqueId = "tag-5", ElementName = "?", Source = "?", Status = "Omitida", Reason = "Vínculo descargado: no comprobable" }
-        };
+            new()
+            {
+                Selected = true, CanDelete = true, Id = "123460", UniqueId = "room-tag-1", ElementName = "?",
+                Category = "Etiquetas de habitación", Source = "Etiqueta de habitación : Número", Origin = "Local",
+                Status = "Por eliminar", Rule = "1", Reason = "Solo interrogantes y referencia ausente"
+            },
+            new()
+            {
+                CanDelete = true, Id = "123461", UniqueId = "door-tag-1", ElementName = "?",
+                Category = "Etiquetas de puerta", Source = "Etiqueta de puerta : Marca", Target = "Puerta 101", Origin = "Local",
+                Status = "Revisar", Rule = "1", Reason = "Solo interrogantes. Elemento etiquetado válido."
+            },
+            new()
+            {
+                Id = "123462", UniqueId = "room-tag-2", ElementName = "?",
+                Category = "Etiquetas de habitación", Source = "Etiqueta de habitación : Número", Origin = "Vínculo",
+                Status = "Omitida", Reason = "Vínculo descargado"
+            },
+            new()
+            {
+                CanDelete = railingMatches, Id = "123463", UniqueId = "railing-tag-1", ElementName = "101 ?",
+                Category = "Etiquetas de baranda", Source = "Etiqueta de baranda : Marca", Target = "Baranda 101", Origin = "Local",
+                Status = railingMatches ? "Revisar" : "Omitida",
+                Rule = railingMatches ? "2" : "", Reason = railingMatches ? "Contiene interrogantes" : "Sin coincidencias"
+            }
+        });
     }
 
-    public int ApplyCleanup(RoomTagCleanupOptions options, IList<ElementOperationRow> rows)
+    public Task<int> ApplyAsync(CleanupRuleConfiguration configuration, IList<TagCleanupRow> rows)
         => throw new InvalidOperationException("La prueba visual no elimina elementos.");
 }

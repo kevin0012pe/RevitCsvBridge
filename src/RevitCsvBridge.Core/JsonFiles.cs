@@ -17,19 +17,28 @@ namespace RevitCsvBridge.Core
             Formatting = Formatting.Indented
         };
         internal static string Write(object value) => JsonConvert.SerializeObject(value, Settings);
-        internal static T Read<T>(string path, long maxBytes, params string[] required)
+        internal static T Read<T>(string path, long maxBytes, params string[] required) =>
+            Read<T>(path, maxBytes, null, required);
+
+        internal static T Read<T>(string path, long maxBytes, Action<JObject> validateJson, params string[] required)
         {
             var info = new FileInfo(path);
             Validation.Require(info.Exists, "No se encontró el archivo JSON: " + path);
             Validation.Require(info.Length <= maxBytes, "El archivo JSON supera el tamaño permitido.");
+            using (var stream = new StreamReader(path, new System.Text.UTF8Encoding(false, true), true))
+                return Read<T>(stream, validateJson, required);
+        }
+
+        internal static T Read<T>(TextReader stream, Action<JObject> validateJson, params string[] required)
+        {
             try
             {
-                using (var stream = new StreamReader(path, new System.Text.UTF8Encoding(false, true), true))
                 using (var reader = new JsonTextReader(stream) { MaxDepth = 96, DateParseHandling = DateParseHandling.None })
                 {
                     var json = JObject.Load(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
                     Validation.Require(!reader.Read(), "El JSON contiene datos adicionales.");
                     foreach (var key in required) Validation.Require(json.Property(key, StringComparison.Ordinal) != null, "Falta el campo JSON obligatorio: " + key);
+                    validateJson?.Invoke(json);
                     return json.ToObject<T>(JsonSerializer.Create(Settings));
                 }
             }

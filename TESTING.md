@@ -1,5 +1,44 @@
 # Comprobaciones de Kebimsky y entregas anteriores
 
+## Selector ampliado — 0.1.0-preview.23
+
+- Pasaron las 66 pruebas del núcleo en .NET Framework 4.8 y .NET 8 y las comprobaciones WPF para Revit 2023 y 2025. Las pruebas cubren grupos de inclusión, exclusión y desactivación, vista previa con recuento de elementos únicos, selección a partir de un ejemplo, operaciones sobre la selección y reasignación al importar JSON.
+- Se verificaron las dependencias de ambos paquetes y los 66 archivos embebidos del MSI combinado. Queda pendiente la prueba de estas ampliaciones sobre un modelo abierto en Revit.
+
+## Configuración JSON del selector — 0.1.0-preview.22
+
+- Pasaron las 66 pruebas del núcleo en .NET Framework 4.8 y .NET 8. Las nuevas pruebas cubren el orden de los grupos, los filtros anidados, los identificadores de categoría de 64 bits, los archivos inválidos y la conservación de un archivo existente si falla la exportación.
+
+## Selector de elementos — 0.1.0-preview.21
+
+- En Revit 2023.1 se probó el adaptador del selector sobre una copia del proyecto arquitectónico de Autodesk. En A102 se encontraron 1 etiqueta directamente en la lámina y 46 al incluir sus vistas. La preselección de una ventana gráfica marcó su vista en el selector.
+- La planta Level 2 produjo 26 etiquetas y un filtro por ID devolvió una sola. La selección nativa de Revit devolvió los 26 IDs de la planta y los 74 IDs al aplicar el alcance de proyecto.
+- La prueba WPF con un servicio simulado cubre las categorías, los filtros Y/O, los grupos independientes, la eliminación de duplicados y la conservación de la selección anterior cuando no hay coincidencias.
+
+## MSI combinado para Revit 2023 y 2025 — 0.1.0-preview.19
+
+- Un MSI por usuario instala ambas ediciones de Kebimsky. Se verificaron los 66 archivos embebidos, los dos manifiestos y las huellas SHA-256 de los archivos de cada destino. También se comprobaron las reglas de actualización de los MSI individuales y la detección de la suite anterior.
+- La inspección fue estática. Quedan pendientes la instalación, actualización y desinstalación en una cuenta de prueba. WiX emite el aviso WIX1103 al asignar una versión de instalación a cada manifiesto XML.
+
+## Limpieza de etiquetas por reglas — 0.1.0-preview.19
+
+- El núcleo cubre las condiciones alternativas, la combinación de reglas y la importación y exportación JSON. Pasaron 63 de 63 pruebas en .NET Framework 4.8 y .NET 8.
+- La comprobación WPF cubre la edición de varias reglas, los filtros, las marcas, la localización y la invalidación de la vista previa con una sesión simulada.
+- En Revit 2025.4 pasaron seis comprobaciones en proyectos temporales. Se verificaron etiquetas de habitación, puerta, baranda y multicategoría, la protección al descargar una habitación vinculada y la reversión de un borrado nativo que conservó la habitación.
+- Para una comprobación funcional, utilice copias de modelos con etiquetas de elementos y etiquetas espaciales, textos mixtos, vínculos cargados y descargados, y etiquetas fijadas y agrupadas. Compruebe el borrado confirmado y la operación Deshacer.
+
+## Estilos de anotaciones — 0.1.0-preview.16
+
+- Compilaciones `Release.R23` y `Release.R25` contra las API instaladas.
+- En Revit 2023.1 y 2025.4, proyectos temporales permitieron verificar el catálogo, la compatibilidad, la reasignación y la conservación después del commit de una cota lineal, una cota NPT, una nota con directriz, una línea de detalle, una región de relleno y una ventana gráfica. En ambos años se comprobaron por separado los avisos por cambio de base de elevación y enmascaramiento. Los proyectos temporales se cerraron sin guardar.
+- Comprobaciones WPF con sesión simulada y prueba de carga en dos contextos de la DLL de Revit 2025.
+
+## Carga de ventanas en Revit 2025.4
+
+El error de recurso XAML de `0.1.0-preview.14` se reproduce fuera de Revit al cargar la DLL de producción en dos instancias de `AssemblyLoadContext`. La interfaz se construye correctamente al cargar esa DLL una sola vez. Windows puede resolver el URI del diseño contra una instancia distinta de la que creó la ventana.
+
+`0.1.0-preview.15` toma el diseño de la misma instancia que creó la ventana en ese caso. La comprobación `tools/WpfLoadSmoke` abre las cuatro ventanas de la DLL compilada con dos contextos distintos y comprueba sus controles. Forma parte de la compilación del MSI para Revit 2025. Esta prueba no abre Revit ni modifica un proyecto.
+
 ## Categorías y ventana no modal — 17 de noviembre de 2026
 
 `0.1.0-preview.14` añade categoría por regla, selección de origen/destino desde Revit, localización de resultados, filtros combinables y marcas sobre filas visibles. La ventana usa `ExternalEvent`; conserva el lote analizado al navegar, pausa su contexto al cambiar de documento e invalida la aplicación al modificar el modelo. La revisión de posición/referencias/líderes cubre Room Tags e IndependentTags.

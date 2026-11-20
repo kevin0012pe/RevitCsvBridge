@@ -27,7 +27,7 @@ namespace Kebimsky.Services
         {
         }
 
-        private RevitModelService(Document document, bool allowLinkedRead)
+        internal RevitModelService(Document document, bool allowLinkedRead)
         {
             _document = document ?? throw new ArgumentNullException(nameof(document));
             _threadId = Thread.CurrentThread.ManagedThreadId;
@@ -373,8 +373,8 @@ namespace Kebimsky.Services
             return owner;
         }
 
-        private ElementRecord CaptureElement(Element element, IReadOnlyDictionary<string, ParameterDefinition>? definitions,
-            IDictionary<long, List<ParameterValue>> typeParameterCache)
+        internal ElementRecord CaptureElement(Element element, IReadOnlyDictionary<string, ParameterDefinition>? definitions,
+            IDictionary<long, List<ParameterValue>> typeParameterCache, ISet<string>? includedIdentities = null)
         {
             var type = _document.GetElement(element.GetTypeId()) as ElementType;
             var record = new ElementRecord
@@ -383,21 +383,21 @@ namespace Kebimsky.Services
                 CategoryKey = CategoryKey(element.Category), CategoryName = element.Category.Name,
                 TypeUniqueId = type?.UniqueId ?? "", TypeName = type?.Name ?? "", Family = type?.FamilyName ?? ""
             };
-            record.Parameters.AddRange(_parameters.ReadAll(element, ParameterScope.Instance, definitions));
+            record.Parameters.AddRange(_parameters.ReadAll(element, ParameterScope.Instance, definitions, includedIdentities));
             if (type != null)
             {
                 if (!typeParameterCache.TryGetValue(ElementIds.GetValue(type.Id), out var typeParameters))
                 {
-                    typeParameters = _parameters.ReadAll(type, ParameterScope.Type, definitions);
+                    typeParameters = _parameters.ReadAll(type, ParameterScope.Type, definitions, includedIdentities);
                     typeParameterCache[ElementIds.GetValue(type.Id)] = typeParameters;
                 }
                 record.Parameters.AddRange(typeParameters);
             }
-            AddVirtual(record, "$id", "ID", record.Id);
-            AddVirtual(record, "$uniqueId", "UniqueId", record.UniqueId);
-            AddVirtual(record, "$family", "Familia", record.Family);
-            AddVirtual(record, "$type", "Tipo", record.TypeName);
-            AddVirtual(record, "$category", "Categoría", record.CategoryName);
+            AddVirtual(record, "$id", "ID", record.Id, includedIdentities);
+            AddVirtual(record, "$uniqueId", "UniqueId", record.UniqueId, includedIdentities);
+            AddVirtual(record, "$family", "Familia", record.Family, includedIdentities);
+            AddVirtual(record, "$type", "Tipo", record.TypeName, includedIdentities);
+            AddVirtual(record, "$category", "Categoría", record.CategoryName, includedIdentities);
             return record;
         }
 
@@ -467,10 +467,11 @@ namespace Kebimsky.Services
         private static bool IsEligible(Element element) => element != null && element.IsValidObject &&
             !(element is ElementType) && !(element is RevitLinkInstance) && element.Category != null;
 
-        private static string CategoryKey(Category category) => ElementIds.GetValue(category.Id).ToString(CultureInfo.InvariantCulture);
+        internal static string CategoryKey(Category category) => ElementIds.GetValue(category.Id).ToString(CultureInfo.InvariantCulture);
 
-        private static void AddVirtual(ElementRecord record, string key, string name, string text)
+        private static void AddVirtual(ElementRecord record, string key, string name, string text, ISet<string>? includedIdentities)
         {
+            if (includedIdentities != null && !includedIdentities.Contains(ParameterScope.Instance + ":" + key)) return;
             record.Parameters.Add(new ParameterValue
             {
                 Definition = new ParameterDefinition { Key = key, Name = name, Scope = ParameterScope.Instance, Kind = ValueKind.Text },

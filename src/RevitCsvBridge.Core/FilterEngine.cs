@@ -6,30 +6,43 @@ namespace RevitCsvBridge.Core
 {
     public static class FilterEngine
     {
+        public const string TaggedParameterPrefix = "tagged:";
+
         public static bool Matches(ElementRecord element, FilterNode filter)
         {
             if (element == null) throw new ArgumentNullException(nameof(element));
-            Validate(filter);
+            Validate(filter, permitTaggedParameters: true);
             return MatchNode(element, filter);
         }
-        internal static void Validate(FilterNode node)
+
+        /// <summary>Validates once for a batch. Keep the filter unchanged while using the predicate.</summary>
+        public static Func<ElementRecord, bool> CreateMatcher(FilterNode filter) => CreateMatcher(filter, allowTaggedConditions: true);
+
+        /// <summary>When a tag target cannot be resolved, its parameter conditions are false.</summary>
+        public static Func<ElementRecord, bool> CreateMatcher(FilterNode filter, bool allowTaggedConditions)
+        {
+            Validate(filter, permitTaggedParameters: true);
+            return element => MatchNode(element, filter, allowTaggedConditions);
+        }
+
+        internal static void Validate(FilterNode node, bool permitTaggedParameters = false)
         {
             int count = 0;
-            ValidateNode(node, 0, ref count);
+            ValidateNode(node, 0, ref count, permitTaggedParameters);
         }
-        private static void ValidateNode(FilterNode node, int depth, ref int count)
+        private static void ValidateNode(FilterNode node, int depth, ref int count, bool permitTaggedParameters)
         {
             Validation.Require(node != null && node.Children != null, "Filtro nulo o sin lista de condiciones.");
             Validation.Require(depth <= 8 && ++count <= 256, "El filtro supera 8 niveles o 256 condiciones/grupos.");
             if (node.Condition == null)
             {
                 Validation.Require(depth == 0 || node.Children.Count > 0, "Un grupo de filtro anidado no puede estar vacío.");
-                foreach (var child in node.Children) ValidateNode(child, depth + 1, ref count);
+                foreach (var child in node.Children) ValidateNode(child, depth + 1, ref count, permitTaggedParameters);
                 return;
             }
             Validation.Require(node.Children.Count == 0, "Un filtro no puede ser condición y grupo simultáneamente.");
             var c = node.Condition;
-            Validation.Definition(c.Parameter);
+            Validation.Definition(c.Parameter, permitTaggedParameters);
             Validation.Require(!double.IsNaN(c.NumericTolerance) && !double.IsInfinity(c.NumericTolerance) && c.NumericTolerance >= 0, "La tolerancia numérica debe ser finita y no negativa.");
             Validation.Require(Enum.IsDefined(typeof(FilterOperator), c.Operator), "Operador de filtro no válido.");
             Validation.Text(c.Value, "Valor del filtro", Validation.MaxFieldLength, true);
@@ -40,14 +53,18 @@ namespace RevitCsvBridge.Core
                 Validation.Require(c.Parameter.Kind == ValueKind.Number || c.Parameter.Kind == ValueKind.Integer, "Las comparaciones de orden requieren un parámetro numérico.");
             Validation.Normalize(c.Value, c.Parameter.Kind);
         }
-        internal static bool MatchNode(ElementRecord element, FilterNode node)
+        internal static bool MatchNode(ElementRecord element, FilterNode node, bool allowTaggedConditions = true)
         {
             if (node.Condition == null)
             {
                 if (node.Children.Count == 0) return true;
-                return node.MatchAll ? node.Children.All(c => MatchNode(element, c)) : node.Children.Any(c => MatchNode(element, c));
+                return node.MatchAll
+                    ? node.Children.All(c => MatchNode(element, c, allowTaggedConditions))
+                    : node.Children.Any(c => MatchNode(element, c, allowTaggedConditions));
             }
             var condition = node.Condition;
+            if (!allowTaggedConditions && condition.Parameter.Key.StartsWith(TaggedParameterPrefix, StringComparison.Ordinal))
+                return false;
             Validation.Require(element.Parameters != null, "Lista de parámetros nula.");
             var matches = element.Parameters.Where(p => p != null && p.Definition != null && p.Definition.Identity == condition.Parameter.Identity).ToList();
             Validation.Require(matches.Count <= 1, "Identificador de parámetro duplicado en un elemento.");

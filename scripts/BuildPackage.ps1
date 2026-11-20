@@ -51,6 +51,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Falló la comprobación de interfaz.' }
 if ($LASTEXITCODE -ne 0) { throw 'Falló la comprobación de las herramientas de elementos y membretes.' }
 
 $outputPath = Join-Path $projectRoot ('src\Kebimsky\bin\' + $configuration)
+if ($RevitVersion -eq 2025) {
+    $apiDirectory = if ($RevitInstallPath) { $RevitInstallPath } else { Join-Path $env:ProgramFiles 'Autodesk\Revit 2025' }
+    & dotnet run --project (Join-Path $projectRoot 'tools\WpfLoadSmoke\WpfLoadSmoke.csproj') -c Release -- $outputPath $apiDirectory
+    if ($LASTEXITCODE -ne 0) { throw 'Falló la carga de la interfaz con dos instancias de Kebimsky.dll.' }
+}
 $payloadFiles = @(Get-ChildItem -LiteralPath $outputPath -Filter '*.dll' -File |
     Where-Object { $_.Name -ne 'RevitCsvBridge.dll' })
 if (-not @($payloadFiles | Where-Object { $_.Name -eq 'Kebimsky.dll' }).Count) {

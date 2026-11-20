@@ -10,17 +10,14 @@ using RevitCsvBridge.Core;
 namespace Kebimsky.Services;
 
 /// <summary>All model reads/writes run in a valid Revit external command or external event context.</summary>
-public sealed class ElementToolsService
+public sealed partial class ElementToolsService
 {
     private readonly UIDocument _uiDocument;
     private readonly Document _document;
     private readonly int _threadId = Thread.CurrentThread.ManagedThreadId;
     private List<PlanEntry> _changes = new();
-    private List<PlanEntry> _deletions = new();
     private string? _changeConfig;
-    private string? _cleanupConfig;
     private HashSet<string>? _changeElements;
-    private string? _cleanupView;
     private const int MaxElements = 100000;
 
     public ElementToolsService(UIDocument uiDocument)
@@ -33,38 +30,31 @@ public sealed class ElementToolsService
     public List<ElementTypeChoice> GetTypes()
     {
         EnsureContext();
-        return Types().Select(TypeChoice).OrderBy(t => t.Category).ThenBy(t => t.Family).ThenBy(t => t.Type).ToList();
+        return TypeChangeCatalog.Load(_document).Select(option => option.Choice)
+            .OrderBy(t => t.Category).ThenBy(t => t.Family).ThenBy(t => t.Type).ToList();
     }
-
-    private static ElementTypeChoice TypeChoice(ElementType type) => new()
-    {
-        Family = type.FamilyName, Type = type.Name, Category = type.Category.Name,
-        CategoryId = ElementIds.GetValue(type.Category.Id),
-        SupportsRoomFields = ElementIds.GetValue(type.Category.Id) == (long)BuiltInCategory.OST_RoomTags ||
-                             ElementIds.GetValue(type.Category.Id) == (long)BuiltInCategory.OST_Rooms
-    };
 
     public ElementTypeChoice? PickType()
     {
         EnsureContext();
         try
         {
-            var reference = _uiDocument.Selection.PickObject(ObjectType.Element, new TypedElementFilter(_document),
-                "Selecciona un elemento para tomar su categoría, familia y tipo. Esc para cancelar.");
+            var reference = _uiDocument.Selection.PickObject(ObjectType.Element, new TypedElementFilter(),
+                "Selecciona un elemento para tomar su categoría, tipo o estilo. Esc para cancelar.");
             var element = _document.GetElement(reference);
-            if (element?.Category == null || _document.GetElement(element.GetTypeId()) is not ElementType type)
-                throw new InvalidOperationException("El elemento seleccionado no tiene un tipo de familia disponible.");
-            return TypeChoice(type);
+            var source = element == null ? null : TypeChangeCatalog.SourceFor(element);
+            return source?.Choice ?? throw new InvalidOperationException("El elemento seleccionado no tiene un tipo o estilo disponible.");
         }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return null; }
     }
 
-    public void Locate(string uniqueId)
+    public void Locate(string uniqueId, bool switchToOwnerView = true)
     {
         EnsureContext();
         var element = _document.GetElement(uniqueId);
         if (element == null) throw new InvalidOperationException("El elemento ya no existe. Actualiza los resultados.");
-        if (element.ViewSpecific && _document.GetElement(element.OwnerViewId) is View view && !view.IsTemplate &&
+        var ownerViewId = element is Viewport viewport ? viewport.SheetId : element.OwnerViewId;
+        if (switchToOwnerView && _document.GetElement(ownerViewId) is View view && !view.IsTemplate &&
             _uiDocument.ActiveView.Id != view.Id)
             _uiDocument.ActiveView = view;
         _uiDocument.Selection.SetElementIds(new List<ElementId> { element.Id });
@@ -73,10 +63,7 @@ public sealed class ElementToolsService
 
     private sealed class TypedElementFilter : ISelectionFilter
     {
-        private readonly Document _document;
-        public TypedElementFilter(Document document) { _document = document; }
-        public bool AllowElement(Element element) => element.Category != null && element is not RevitLinkInstance &&
-            _document.GetElement(element.GetTypeId()) is ElementType;
+        public bool AllowElement(Element element) => TypeChangeCatalog.SourceFor(element) != null;
         public bool AllowReference(Reference reference, XYZ position) => false;
     }
 
@@ -91,15 +78,15 @@ public sealed class ElementToolsService
         var categories = enabledRules.All(rule => rule.CategoryId.HasValue)
             ? new HashSet<long>(enabledRules.Select(rule => rule.CategoryId!.Value)) : null;
         var elements = Collect(configuration.Scope, categories);
-        var types = Types();
+        var types = TypeChangeCatalog.Load(_document).ToLookup(option => option.Choice.CategoryId);
         var rows = new List<ElementOperationRow>();
         foreach (var element in elements)
         {
-            if (element is ElementType || element is RevitLinkInstance || element.Category == null) continue;
-            if (!(_document.GetElement(element.GetTypeId()) is ElementType source)) continue;
-            var row = NewRow(element);
+            var source = TypeChangeCatalog.SourceFor(element);
+            if (source == null) continue;
+            var row = NewRow(element, ChangeElementName(element, source), source.Choice.Category);
             rows.Add(row);
-            row.Source = TypeLabel(source);
+            row.Source = source.Label;
             try
             {
                 if (element.GroupId != ElementId.InvalidElementId)
@@ -110,12 +97,12 @@ public sealed class ElementToolsService
                 var room = ResolveRoom(element, out var roomIssue, out _);
                 row.RoomName = RoomValue(room, BuiltInParameter.ROOM_NAME) ?? "";
                 var values = new Dictionary<TypeChangeRule, string?>();
-                var rule = TypeRuleEngine.SelectRule(configuration, source.FamilyName, source.Name, r =>
+                var rule = SelectChangeRule(configuration, source, r =>
                 {
-                    var value = ReadRuleValue(element, room, r);
+                    var value = ReadRuleValue(element, source.Definition, row.ElementName, room, r);
                     values[r] = value;
                     return value!;
-                }, ElementIds.GetValue(element.Category.Id));
+                });
                 if (rule == null)
                 {
                     row.Reason = values.Count == 0
@@ -126,28 +113,32 @@ public sealed class ElementToolsService
                 }
                 row.Rule = (configuration.Rules.IndexOf(rule) + 1) + ". " + rule.Name;
                 row.Destination = rule.TargetFamily + " : " + rule.TargetType;
-                var target = ResolveTarget(types, element, rule);
-                row.Destination = TypeLabel(target);
-                if (target.Id == source.Id)
+                var target = ResolveTarget(types[source.Choice.CategoryId], source.Choice.Category, rule);
+                row.Destination = target.Label;
+                if (target.Definition.Id == source.Definition.Id)
                 {
                     row.Status = "Sin cambios";
                     row.Reason = "Ya tiene el tipo de destino.";
                     continue;
                 }
-                if (!element.IsValidType(target.Id))
-                    throw new InvalidOperationException("Revit no admite este tipo para el elemento.");
+                if (!TypeChangeCatalog.CanAssign(element, target.Definition))
+                    throw new InvalidOperationException("Revit no admite este tipo o estilo para el elemento.");
                 if (element is RoomTag && room == null)
                 {
                     row.Reason = string.IsNullOrEmpty(roomIssue) ? "No se pudo comprobar la habitación asociada." : roomIssue;
                     continue;
                 }
+                var placement = Placement.Capture(element);
+                var notice = PreviewNotice(element, source.Definition, target.Definition);
                 row.Status = "Por cambiar";
                 row.Selected = true;
                 row.Reason = DescribeRule(rule, values.TryGetValue(rule, out var read) ? read : null);
+                row.Warning = notice;
+                if (notice.Length > 0) row.Reason = notice + " " + row.Reason;
                 _changes.Add(new PlanEntry
                 {
-                    Row = row, ElementUniqueId = element.UniqueId, TargetUniqueId = target.UniqueId,
-                    State = ChangeState(element, configuration), Placement = Placement.Capture(element)
+                    Row = row, ElementUniqueId = element.UniqueId, TargetUniqueId = target.Definition.UniqueId,
+                    State = ChangeState(element, source, configuration, placement), Placement = placement, Notice = notice
                 });
             }
             catch (Exception error)
@@ -171,18 +162,23 @@ public sealed class ElementToolsService
             throw new InvalidOperationException("Cambió la configuración. Genere otra vista previa.");
         var selected = SelectedEntries(rows, _changes, "Por cambiar");
         if (selected.Count == 0) return 0;
-        var types = Types();
+        var types = TypeChangeCatalog.Load(_document).ToLookup(option => option.Choice.CategoryId);
         foreach (var entry in selected)
         {
             var element = _document.GetElement(entry.ElementUniqueId);
-            if (element == null || !_changeElements.Contains(entry.ElementUniqueId) || entry.State != ChangeState(element, configuration))
+            if (element == null || !_changeElements.Contains(entry.ElementUniqueId))
                 throw Stale(entry);
-            var source = _document.GetElement(element.GetTypeId()) as ElementType;
+            var source = TypeChangeCatalog.SourceFor(element);
+            if (source == null || entry.State != ChangeState(element, source, configuration, Placement.Capture(element)))
+                throw Stale(entry);
             var room = ResolveRoom(element, out _, out _);
-            var rule = TypeRuleEngine.SelectRule(configuration, source!.FamilyName, source.Name,
-                r => ReadRuleValue(element, room, r)!, ElementIds.GetValue(element.Category.Id));
-            if (rule == null || ResolveTarget(types, element, rule).UniqueId != entry.TargetUniqueId ||
-                !element.IsValidType(_document.GetElement(entry.TargetUniqueId).Id)) throw Stale(entry);
+            var name = ChangeElementName(element, source);
+            var rule = SelectChangeRule(configuration, source, r => ReadRuleValue(element, source.Definition, name, room, r)!);
+            if (rule == null) throw Stale(entry);
+            var target = ResolveTarget(types[source.Choice.CategoryId], source.Choice.Category, rule).Definition;
+            if (target.UniqueId != entry.TargetUniqueId || !TypeChangeCatalog.CanAssign(element, target) ||
+                PreviewNotice(element, source.Definition, target) != entry.Notice)
+                throw Stale(entry);
         }
         ExecuteAtomic("Kebimsky · Cambiar familias y tipos", () =>
         {
@@ -191,7 +187,7 @@ public sealed class ElementToolsService
                 var element = _document.GetElement(entry.ElementUniqueId);
                 var target = _document.GetElement(entry.TargetUniqueId);
                 if (element.Pinned) element.Pinned = false;
-                var newId = element.ChangeTypeId(target.Id);
+                var newId = TypeChangeCatalog.Assign(element, target);
                 var final = newId != ElementId.InvalidElementId ? _document.GetElement(newId) :
                     _document.GetElement(entry.ElementUniqueId);
                 if (final == null) throw new InvalidOperationException("Revit no devolvió el elemento cambiado.");
@@ -204,8 +200,8 @@ public sealed class ElementToolsService
             {
                 var final = _document.GetElement(entry.FinalUniqueId);
                 var target = _document.GetElement(entry.TargetUniqueId);
-                if (final == null || target == null || final.GetTypeId() != target.Id || !entry.Placement.Matches(final))
-                    throw new InvalidOperationException("Revit no conservó el tipo, ubicación, fijación o referencia del elemento " + entry.Row.Id + ".");
+                if (final == null || target == null || TypeChangeCatalog.CurrentDefinition(final)?.Id != target.Id || !entry.Placement.Matches(final))
+                    throw new InvalidOperationException("Revit no conservó el tipo, estilo, ubicación, contenido o referencia del elemento " + entry.Row.Id + ".");
             }
         });
         foreach (var entry in selected)
@@ -215,116 +211,11 @@ public sealed class ElementToolsService
             entry.Row.UniqueId = final.UniqueId;
             entry.Row.Status = "Cambiado";
             entry.Row.Reason = "Cambio verificado. Puede deshacerlo en Revit.";
+            entry.Row.Warning = "";
             entry.Row.Selected = false;
         }
         _changeConfig = null;
         return selected.Count;
-    }
-
-    public List<ElementOperationRow> PreviewCleanup(RoomTagCleanupOptions options)
-    {
-        EnsureContext();
-        ValidateCleanup(options);
-        _deletions.Clear();
-        _cleanupConfig = null;
-        ValidateView();
-        using var collector = new FilteredElementCollector(_document, _document.ActiveView.Id)
-            .OfCategory(BuiltInCategory.OST_RoomTags).WhereElementIsNotElementType();
-        var tags = collector.OfType<RoomTag>().Take(MaxElements + 1).ToList();
-        if (tags.Count > MaxElements) throw new InvalidOperationException("La vista supera 100 000 etiquetas. Acote la vista.");
-        var rows = new List<ElementOperationRow>();
-        foreach (var tag in tags)
-        {
-            var row = NewRow(tag);
-            rows.Add(row);
-            try
-            {
-                if (_document.GetElement(tag.GetTypeId()) is ElementType type) row.Source = TypeLabel(type);
-                var room = ResolveRoom(tag, out var roomIssue, out var unavailable);
-                row.RoomName = RoomValue(room, BuiltInParameter.ROOM_NAME) ?? "";
-                string? text = null;
-                string readIssue = "";
-                try { text = tag.TagText; } catch (Exception e) { readIssue = "No se pudo leer el texto: " + e.Message; }
-                row.ElementName = text ?? "";
-                if (tag.GroupId != ElementId.InvalidElementId) row.Reason = "Pertenece a un grupo de Revit.";
-                else if (tag.Pinned) row.Reason = "Etiqueta fijada. Desfíjela manualmente si desea eliminarla.";
-                else if (unavailable) row.Reason = roomIssue;
-                else
-                {
-                    var reasons = new List<string>();
-                    if (options.Orphaned && tag.IsOrphaned) reasons.Add("Huérfana");
-                    if (options.MissingRoom && room == null) reasons.Add("Sin habitación comprobable");
-                    if (options.OnlyQuestionMarks && RoomTagText.IsOnlyQuestionMarks(text!)) reasons.Add("Solo interrogantes");
-                    else if (options.ContainsQuestionMark && RoomTagText.ContainsQuestionMark(text!)) reasons.Add("Contiene interrogantes");
-                    if (reasons.Count == 0) row.Reason = string.IsNullOrEmpty(readIssue) ? "No cumple los criterios de eliminación." : readIssue;
-                    else
-                    {
-                        row.Status = "Por eliminar";
-                        row.Selected = true;
-                        row.Reason = string.Join("; ", reasons);
-                        _deletions.Add(new PlanEntry
-                        {
-                            Row = row, ElementUniqueId = tag.UniqueId,
-                            State = CleanupState(tag), Placement = Placement.Capture(tag)
-                        });
-                    }
-                }
-            }
-            catch (Exception error) { row.Status = "Error"; row.Reason = error.Message; row.Selected = false; }
-        }
-        _cleanupConfig = JsonConvert.SerializeObject(options);
-        _cleanupView = _document.ActiveView.UniqueId;
-        return rows;
-    }
-
-    public int ApplyCleanup(RoomTagCleanupOptions options, IList<ElementOperationRow> rows)
-    {
-        EnsureWritable();
-        ValidateCleanup(options);
-        ValidateView();
-        if (_cleanupConfig == null || _cleanupConfig != JsonConvert.SerializeObject(options) ||
-            _cleanupView != _document.ActiveView.UniqueId)
-            throw new InvalidOperationException("Cambió la vista o los criterios. Genere otra vista previa.");
-        var selected = SelectedEntries(rows, _deletions, "Por eliminar");
-        if (selected.Count == 0) return 0;
-        using var visible = new FilteredElementCollector(_document, _document.ActiveView.Id)
-            .OfCategory(BuiltInCategory.OST_RoomTags).WhereElementIsNotElementType();
-        var ids = new HashSet<long>(visible.ToElementIds().Select(ElementIds.GetValue));
-        var allowed = new HashSet<long>();
-        foreach (var entry in selected)
-        {
-            if (!(_document.GetElement(entry.ElementUniqueId) is RoomTag tag) ||
-                !ids.Contains(ElementIds.GetValue(tag.Id)) || entry.State != CleanupState(tag)) throw Stale(entry);
-            allowed.Add(ElementIds.GetValue(tag.Id));
-        }
-        ExecuteAtomic("Kebimsky · Eliminar etiquetas de habitación", () =>
-        {
-            foreach (var entry in selected)
-            {
-                var tag = _document.GetElement(entry.ElementUniqueId);
-                if (tag == null) continue; // Another selected tag can be a dependent of a previous deletion.
-                var deleted = _document.Delete(tag.Id);
-                if (deleted.Any(id => !allowed.Contains(ElementIds.GetValue(id))))
-                    throw new InvalidOperationException("La eliminación afectaría elementos adicionales no seleccionados. Se canceló todo el lote.");
-            }
-        }, () =>
-        {
-            if (selected.Any(entry => _document.GetElement(entry.ElementUniqueId) != null))
-                throw new InvalidOperationException("No se pudo verificar la eliminación de todas las etiquetas seleccionadas.");
-        });
-        foreach (var entry in selected)
-        {
-            entry.Row.Status = "Eliminada";
-            entry.Row.Selected = false;
-        }
-        _cleanupConfig = null;
-        return selected.Count;
-    }
-
-    private List<ElementType> Types()
-    {
-        using var collector = new FilteredElementCollector(_document).WhereElementIsElementType();
-        return collector.OfType<ElementType>().Where(t => t.Category != null).ToList();
     }
 
     private List<Element> Collect(ElementToolScope scope, HashSet<long>? categories = null)
@@ -349,19 +240,31 @@ public sealed class ElementToolsService
         return result.OrderBy(e => ElementIds.GetValue(e.Id)).ToList();
     }
 
-    private static ElementType ResolveTarget(List<ElementType> types, Element element, TypeChangeRule rule)
+    private static TypeChangeCatalog.Option ResolveTarget(IEnumerable<TypeChangeCatalog.Option> options, string category, TypeChangeRule rule)
     {
-        var sameCategory = types.Where(t => t.Category.Id == element.Category.Id).ToList();
-        var matches = sameCategory.Where(t => t.FamilyName == rule.TargetFamily && t.Name == rule.TargetType).ToList();
+        var matches = options.Where(option => option.Choice.Family == rule.TargetFamily &&
+            option.Choice.Type == rule.TargetType).ToList();
         if (matches.Count == 0)
-            matches = sameCategory.Where(t => TypeRuleEngine.Normalize(t.FamilyName) == TypeRuleEngine.Normalize(rule.TargetFamily) &&
-                TypeRuleEngine.Normalize(t.Name) == TypeRuleEngine.Normalize(rule.TargetType)).ToList();
+        {
+            var family = TypeRuleEngine.Normalize(rule.TargetFamily);
+            var type = TypeRuleEngine.Normalize(rule.TargetType);
+            matches = options.Where(option => TypeRuleEngine.Normalize(option.Choice.Family) == family &&
+                TypeRuleEngine.Normalize(option.Choice.Type) == type).ToList();
+        }
         if (matches.Count != 1)
             throw new InvalidOperationException(matches.Count == 0 ?
-                "El destino no está cargado en la categoría «" + element.Category.Name + "». Cargue la familia/tipo y vuelva a analizar." :
+                "El destino no está disponible en la categoría «" + category + "». Compruebe el tipo o estilo y vuelva a analizar." :
                 "El destino es ambiguo en la categoría del elemento. Use los nombres exactos.");
         return matches[0];
     }
+
+    private static TypeChangeRule? SelectChangeRule(TypeChangeConfiguration configuration, TypeChangeCatalog.Option source,
+        Func<TypeChangeRule, string> readValue) =>
+        TypeRuleEngine.SelectRule(configuration, source.Choice.Family, source.Choice.Type, readValue, source.Choice.CategoryId);
+
+    private static string PreviewNotice(Element element, Element source, Element target) =>
+        element is Dimension ? DimensionTextChangeChecks.PreviewNotice(element, source, target) :
+        DetailSheetChangeChecks.PreviewNotice(element, source, target);
 
     private Room? ResolveRoom(Element element, out string issue, out bool unavailable)
     {
@@ -402,16 +305,16 @@ public sealed class ElementToolsService
         return local;
     }
 
-    private string? ReadRuleValue(Element element, Room? room, TypeChangeRule rule)
+    private static string? ReadRuleValue(Element element, Element definition, string name, Room? room, TypeChangeRule rule)
     {
         switch (rule.Field)
         {
             case RuleField.RoomName: return RoomValue(room, BuiltInParameter.ROOM_NAME);
             case RuleField.RoomNumber: return RoomValue(room, BuiltInParameter.ROOM_NUMBER);
             case RuleField.RoomDepartment: return RoomValue(room, BuiltInParameter.ROOM_DEPARTMENT);
-            case RuleField.ElementName: return element.Name;
+            case RuleField.ElementName: return name;
             case RuleField.InstanceParameter: return NamedValue(element, rule.ParameterName);
-            case RuleField.TypeParameter: return NamedValue(_document.GetElement(element.GetTypeId()), rule.ParameterName);
+            case RuleField.TypeParameter: return NamedValue(definition, rule.ParameterName);
             default: throw new FormatException("Campo de condición no admitido.");
         }
     }
@@ -432,37 +335,32 @@ public sealed class ElementToolsService
                 parameter.StorageType == StorageType.Double ? parameter.AsDouble().ToString("G17", CultureInfo.InvariantCulture) : "");
     }
 
-    private string ChangeState(Element element, TypeChangeConfiguration configuration)
+    private string ChangeElementName(Element element, TypeChangeCatalog.Option source) => element switch
+    {
+        Dimension or DetailCurve => source.Choice.Type,
+        TextNote note => note.Text,
+        Viewport viewport => _document.GetElement(viewport.ViewId)?.Name ?? source.Choice.Type,
+        _ => element.Name
+    };
+
+    private string ChangeState(Element element, TypeChangeCatalog.Option source, TypeChangeConfiguration configuration, Placement placement)
     {
         var room = ResolveRoom(element, out var issue, out var unavailable);
-        var source = _document.GetElement(element.GetTypeId()) as ElementType;
+        var name = ChangeElementName(element, source);
         // Follow exactly the evaluated rules, including preceding failed conditions; never read an unreachable rule.
         var values = new List<string?>();
-        var selectedRule = TypeRuleEngine.SelectRule(configuration, source?.FamilyName ?? "", source?.Name ?? "", r =>
+        var selectedRule = SelectChangeRule(configuration, source, r =>
         {
-            var value = ReadRuleValue(element, room, r);
+            var value = ReadRuleValue(element, source.Definition, name, room, r);
             values.Add(value);
             return value!;
-        }, element.Category == null ? null : ElementIds.GetValue(element.Category.Id));
+        });
         return JsonConvert.SerializeObject(new
         {
-            element.UniqueId, Type = source?.UniqueId, Family = source?.FamilyName, TypeName = source?.Name,
-            Group = Id(element.GroupId), element.Pinned, Position = Placement.Capture(element).Stamp,
+            element.UniqueId, Type = source.Definition.UniqueId, source.Choice.Family, TypeName = source.Choice.Type,
+            Group = Id(element.GroupId), element.Pinned, Position = placement.Stamp,
             Room = room?.UniqueId, issue, unavailable, Values = values,
             RuleIndex = selectedRule == null ? -1 : configuration.Rules.IndexOf(selectedRule)
-        });
-    }
-
-    private string CleanupState(RoomTag tag)
-    {
-        var room = ResolveRoom(tag, out var issue, out var unavailable);
-        string? text;
-        try { text = tag.TagText; } catch { text = null; }
-        return JsonConvert.SerializeObject(new
-        {
-            tag.UniqueId, Type = Id(tag.GetTypeId()), Group = Id(tag.GroupId), tag.Pinned,
-            tag.IsOrphaned, tag.IsTaggingLink, Room = room?.UniqueId, issue, unavailable, Text = text,
-            Position = Placement.Capture(tag).Stamp
         });
     }
 
@@ -486,10 +384,10 @@ public sealed class ElementToolsService
         return result;
     }
 
-    private static ElementOperationRow NewRow(Element element) => new()
+    private static ElementOperationRow NewRow(Element element, string? name = null, string? category = null) => new()
     {
-        Id = Id(element.Id), UniqueId = element.UniqueId, ElementName = element.Name,
-        Category = element.Category?.Name ?? "", Status = "Omitido", Selected = false
+        Id = Id(element.Id), UniqueId = element.UniqueId, ElementName = name ?? element.Name,
+        Category = category ?? element.Category?.Name ?? "", Status = "Omitido", Selected = false
     };
     private static string Id(ElementId id) => ElementIds.GetValue(id).ToString(CultureInfo.InvariantCulture);
     private static string TypeLabel(ElementType type) => type.FamilyName + " : " + type.Name;
@@ -500,12 +398,6 @@ public sealed class ElementToolsService
         var view = _document.ActiveView;
         if (view == null || view.IsTemplate || !FilteredElementCollector.IsViewValidForElementIteration(_document, view.Id))
             throw new InvalidOperationException("Active una vista que permita recopilar elementos.");
-    }
-
-    private static void ValidateCleanup(RoomTagCleanupOptions options)
-    {
-        if (options == null || !(options.OnlyQuestionMarks || options.ContainsQuestionMark || options.Orphaned || options.MissingRoom))
-            throw new InvalidOperationException("Seleccione al menos un criterio de detección.");
     }
 
     private void EnsureContext()
@@ -526,13 +418,13 @@ public sealed class ElementToolsService
             throw new InvalidOperationException("El proyecto debe ser editable y no tener otra transacción abierta.");
     }
 
-    private void ExecuteAtomic(string name, Action write, Action verify)
+    private void ExecuteAtomic(string name, Action write, Action verify, FailureDefinitionId? expectedWarning = null)
     {
         using var group = new TransactionGroup(_document, name);
         if (group.Start() != TransactionStatus.Started) throw new InvalidOperationException("No se pudo iniciar la operación.");
         try
         {
-            var failures = new RejectFailures();
+            var failures = new RejectFailures(expectedWarning);
             using (var transaction = new Transaction(_document, name))
             {
                 if (transaction.Start() != TransactionStatus.Started) throw new InvalidOperationException("No se pudo abrir la transacción.");
@@ -567,12 +459,29 @@ public sealed class ElementToolsService
 
     private sealed class RejectFailures : IFailuresPreprocessor
     {
+        private readonly FailureDefinitionId? _expectedWarning;
         public readonly List<string> Messages = new();
+
+        public RejectFailures(FailureDefinitionId? expectedWarning) => _expectedWarning = expectedWarning;
+
         public FailureProcessingResult PreprocessFailures(FailuresAccessor accessor)
         {
-            var failures = accessor.GetFailureMessages();
-            Messages.AddRange(failures.Select(f => f.GetDescriptionText()));
-            return failures.Count == 0 ? FailureProcessingResult.Continue : FailureProcessingResult.ProceedWithRollBack;
+            bool reject = false;
+            foreach (var failure in accessor.GetFailureMessages())
+            {
+                if (_expectedWarning != null && failure.GetSeverity() == FailureSeverity.Warning &&
+                    _expectedWarning.Equals(failure.GetFailureDefinitionId()))
+                {
+                    accessor.DeleteWarning(failure);
+                    continue;
+                }
+
+                var ids = failure.GetFailingElementIds();
+                Messages.Add(failure.GetDescriptionText() +
+                    (ids.Count == 0 ? "" : " ID " + string.Join(", ", ids.Select(Id)) + "."));
+                reject = true;
+            }
+            return reject ? FailureProcessingResult.ProceedWithRollBack : FailureProcessingResult.Continue;
         }
     }
 
@@ -583,6 +492,7 @@ public sealed class ElementToolsService
         public string TargetUniqueId = "";
         public string FinalUniqueId = "";
         public string State = "";
+        public string Notice = "";
         public Placement Placement = null!;
     }
 
@@ -602,11 +512,13 @@ public sealed class ElementToolsService
         private int? _leaderCondition;
         private bool? _orphaned;
         private List<TagReferencePlacement>? _tagReferences;
+        private string? _annotationState;
         public string Stamp => JsonConvert.SerializeObject(new
         {
             Pinned, Point = Coordinates(_point), End = Coordinates(_end), Midpoint = Coordinates(_midpoint), Rotation = _rotation,
             Room = _roomReference, Leader = _leader, LeaderEnd = Coordinates(_leaderEnd), Elbow = Coordinates(_leaderElbow),
             OwnerView = _ownerView, Orientation = _tagOrientation, LeaderCondition = _leaderCondition, Orphaned = _orphaned,
+            Annotation = _annotationState,
             References = _tagReferences?.Select(reference => new
             {
                 reference.Reference, reference.Visible, End = Coordinates(reference.End), Elbow = Coordinates(reference.Elbow)
@@ -615,6 +527,8 @@ public sealed class ElementToolsService
         public static Placement Capture(Element element)
         {
             var p = new Placement { Pinned = element.Pinned };
+            p._annotationState = DimensionTextChangeChecks.Capture(element) ?? DetailSheetChangeChecks.Capture(element);
+            if (p._annotationState != null) return p;
             if (element is RoomTag tag)
             {
                 p._ownerView = Id(tag.OwnerViewId);
@@ -678,7 +592,7 @@ public sealed class ElementToolsService
                 _rotation.HasValue == other._rotation.HasValue && (!_rotation.HasValue || Math.Abs(_rotation.Value - other._rotation!.Value) < 1e-8) &&
                 _roomReference == other._roomReference && _leader == other._leader && Near(_leaderEnd, other._leaderEnd) && Near(_leaderElbow, other._leaderElbow) &&
                 _ownerView == other._ownerView && _tagOrientation == other._tagOrientation && _leaderCondition == other._leaderCondition &&
-                _orphaned == other._orphaned && SameReferences(_tagReferences, other._tagReferences);
+                _orphaned == other._orphaned && _annotationState == other._annotationState && SameReferences(_tagReferences, other._tagReferences);
         }
         private sealed class TagReferencePlacement
         {

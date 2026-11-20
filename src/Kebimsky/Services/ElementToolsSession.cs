@@ -10,12 +10,14 @@ using RevitCsvBridge.Core;
 namespace Kebimsky.Services;
 
 /// <summary>Serializes modeless requests through one Revit ExternalEvent, bound to one document.</summary>
-internal sealed class TypeChangeSession : ITypeChangeSession, IExternalEventHandler
+internal sealed class ElementToolsSession : ITypeChangeSession, ITagCleanupSession, IExternalEventHandler
 {
     private readonly UIApplication _application;
     private readonly Document _document;
     private readonly ElementToolsService _service;
     private readonly ExternalEvent _event;
+    private readonly bool _usesActiveView;
+    private ElementId? _activeViewId;
     private Action? _pending;
     private Action<Exception>? _reject;
     private bool _executing;
@@ -23,12 +25,14 @@ internal sealed class TypeChangeSession : ITypeChangeSession, IExternalEventHand
     private bool _hasPreview;
     private int _revision;
 
-    public TypeChangeSession(UIApplication application)
+    public ElementToolsSession(UIApplication application, bool usesActiveView)
     {
         _application = application;
         var uiDocument = application.ActiveUIDocument ?? throw new InvalidOperationException("Abre un proyecto editable.");
         _document = uiDocument.Document;
         _service = new ElementToolsService(uiDocument);
+        _usesActiveView = usesActiveView;
+        _activeViewId = usesActiveView ? uiDocument.ActiveView.Id : null;
         DocumentTitle = _document.Title;
         IsAvailable = true;
         _event = ExternalEvent.Create(this);
@@ -43,7 +47,15 @@ internal sealed class TypeChangeSession : ITypeChangeSession, IExternalEventHand
     internal void RefreshContext()
     {
         if (_disposed) return;
-        bool available = _document.IsValidObject && _application.ActiveUIDocument?.Document.Equals(_document) == true;
+        var active = _application.ActiveUIDocument;
+        bool available = _document.IsValidObject && active?.Document.Equals(_document) == true;
+        if (_usesActiveView && available && _activeViewId != active!.ActiveView.Id)
+        {
+            _activeViewId = active.ActiveView.Id;
+            _revision++;
+            _hasPreview = false;
+            PreviewInvalidated?.Invoke(this, EventArgs.Empty);
+        }
         if (available == IsAvailable) return;
         IsAvailable = available;
         // A queued request must not revive after switching away and back to the same project.
@@ -62,6 +74,8 @@ internal sealed class TypeChangeSession : ITypeChangeSession, IExternalEventHand
     }
 
     public Task<List<ElementTypeChoice>> GetTypesAsync() => Enqueue(() => _service.GetTypes());
+
+    Task<List<ElementTypeChoice>> ITagCleanupSession.GetTypesAsync() => Enqueue(() => _service.GetTagTypes());
 
     public Task<List<ElementOperationRow>> PreviewAsync(TypeChangeConfiguration configuration)
     {
@@ -90,11 +104,36 @@ internal sealed class TypeChangeSession : ITypeChangeSession, IExternalEventHand
         });
     }
 
+    public Task<List<TagCleanupRow>> PreviewAsync(CleanupRuleConfiguration configuration)
+    {
+        var snapshot = CleanupRuleStore.Deserialize(CleanupRuleStore.Serialize(configuration));
+        return Enqueue(() =>
+        {
+            _hasPreview = false;
+            var rows = _service.PreviewCleanup(snapshot);
+            _hasPreview = true;
+            return rows;
+        });
+    }
+
+    public Task<int> ApplyAsync(CleanupRuleConfiguration configuration, IList<TagCleanupRow> rows)
+    {
+        var snapshot = CleanupRuleStore.Deserialize(CleanupRuleStore.Serialize(configuration));
+        var selected = rows.Where(row => row.Selected).ToList();
+        return Enqueue(() =>
+        {
+            if (!_hasPreview)
+                throw new InvalidOperationException("La vista o el modelo cambió. Analiza las etiquetas de nuevo.");
+            _hasPreview = false;
+            return _service.ApplyCleanup(snapshot, selected);
+        });
+    }
+
     public Task<ElementTypeChoice?> PickTypeAsync() => Enqueue(() => _service.PickType());
 
     public Task LocateAsync(string uniqueId) => Enqueue(() =>
     {
-        _service.Locate(uniqueId);
+        _service.Locate(uniqueId, switchToOwnerView: !_usesActiveView);
         return true;
     });
 
@@ -156,7 +195,7 @@ internal sealed class TypeChangeSession : ITypeChangeSession, IExternalEventHand
         finally { _executing = false; }
     }
 
-    public string GetName() => "Kebimsky · Cambiar familias y tipos";
+    public string GetName() => _usesActiveView ? "Kebimsky · Limpiar etiquetas" : "Kebimsky · Cambiar familias y tipos";
 
     public void Dispose()
     {

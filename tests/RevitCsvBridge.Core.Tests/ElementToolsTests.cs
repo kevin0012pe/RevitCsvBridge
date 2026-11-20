@@ -109,8 +109,82 @@ internal static class ElementToolsTests
             Check(!RoomTagText.IsOnlyQuestionMarks(text));
             Check(RoomTagText.ContainsQuestionMark(text));
         }
-        var defaults = new RoomTagCleanupOptions();
-        Check(defaults.OnlyQuestionMarks && !defaults.ContainsQuestionMark && defaults.Orphaned && defaults.MissingRoom);
+    }
+
+    internal static void CleanupRuleMatches()
+    {
+        const long doorTags = -2000460;
+        const long roomTags = -2000480;
+        var defaults = new CleanupRuleConfiguration().Rules.Single();
+        Check(defaults.Match(doorTags, "Puerta", "Etiqueta", " ?\r\n?", false) == CleanupCriterion.OnlyQuestionMarks);
+        Check(defaults.Match(roomTags, "Ambiente", "Etiqueta", "?", true) == CleanupCriterion.OnlyQuestionMarks);
+        Check(defaults.Match(doorTags, "Puerta", "Etiqueta", "101 ?", true) == CleanupCriterion.None);
+
+        var rule = new CleanupRule
+        {
+            CategoryId = doorTags, Family = "Puerta", Type = "Etiqueta",
+            OnlyQuestionMarks = false, ContainsQuestionMark = true, Orphaned = true
+        };
+        Check(rule.Match(doorTags, "Puerta", "Etiqueta", "?", false) == CleanupCriterion.ContainsQuestionMark);
+        Check(rule.Match(doorTags, "Puerta", "Etiqueta", "101 ?", false) == CleanupCriterion.ContainsQuestionMark);
+        Check(rule.Match(doorTags, "Puerta", "Etiqueta", null, true) == CleanupCriterion.Orphaned);
+        Check(rule.Match(doorTags, "Puerta", "Etiqueta", "101 ?", true) == (CleanupCriterion.ContainsQuestionMark | CleanupCriterion.Orphaned));
+        Check(rule.Match(roomTags, "Puerta", "Etiqueta", "101 ?", true) == CleanupCriterion.None);
+        Check(rule.Match(doorTags, "Puerta", "Otro tipo", "101 ?", true) == CleanupCriterion.None);
+        Check(rule.Match(doorTags, "Otra familia", "Etiqueta", "101 ?", true) == CleanupCriterion.None);
+        Check(rule.Match(doorTags, "Puerta", "Etiqueta", "¿", false) == CleanupCriterion.None);
+    }
+
+    internal static void CleanupRuleConfigRoundTrip()
+    {
+        WithPath(path =>
+        {
+            var configuration = new CleanupRuleConfiguration();
+            configuration.Rules.Add(new CleanupRule
+            {
+                CategoryId = -2000480, Family = "Habitación", Type = "Número",
+                OnlyQuestionMarks = false, Orphaned = true
+            });
+            configuration.Rules.Add(new CleanupRule { Family = "Puerta", OnlyQuestionMarks = false, ContainsQuestionMark = true });
+            CleanupRuleStore.Save(path, configuration);
+            string original = File.ReadAllText(path);
+            var restored = CleanupRuleStore.Load(path);
+            Check(CleanupRuleStore.Serialize(restored) == original);
+            Check(CleanupRuleStore.Serialize(CleanupRuleStore.Deserialize(original)) == original);
+            Check(restored.Rules.Count == 3);
+            Check(restored.Rules[0].CategoryId == null && restored.Rules[0].OnlyQuestionMarks);
+            Check(restored.Rules[1].CategoryId == -2000480 && restored.Rules[1].Family == "Habitación" && restored.Rules[1].Type == "Número" && restored.Rules[1].Orphaned);
+            Check(restored.Rules[2].Family == "Puerta" && restored.Rules[2].ContainsQuestionMark);
+
+            configuration.Rules[0].OnlyQuestionMarks = false;
+            Throws<FormatException>(() => CleanupRuleStore.Save(path, configuration));
+            Check(File.ReadAllText(path) == original);
+        });
+    }
+
+    internal static void CleanupRuleConfigValidation()
+    {
+        string original = CleanupRuleStore.Serialize(new CleanupRuleConfiguration());
+        Action<Action<JObject>> reject = mutate =>
+        {
+            var json = JObject.Parse(original);
+            mutate(json);
+            Throws<FormatException>(() => CleanupRuleStore.Deserialize(json.ToString()));
+        };
+        reject(json => json["Format"] = "kebimsky.type-rules");
+        reject(json => json["Version"] = 2);
+        reject(json => json["Rules"] = new JArray());
+        reject(json => json["Rules"][0] = JValue.CreateNull());
+        reject(json => json["Rules"][0]["CategoryId"] = -1);
+        reject(json => json["Rules"][0]["CategoryId"] = "");
+        reject(json => json["Rules"][0]["categoryId"] = -2000460);
+        reject(json => json["Rules"][0]["Family"] = " ");
+        reject(json => json["Rules"][0]["Type"] = JValue.CreateNull());
+        reject(json => json["Rules"][0]["OnlyQuestionMarks"] = false);
+        reject(json => json["Rules"][0]["OnlyQuestionMarks"] = "true");
+        reject(json => ((JObject)json["Rules"][0]).Remove("Orphaned"));
+        reject(json => json["Rules"][0]["Unexpected"] = true);
+        Throws<FormatException>(() => CleanupRuleStore.Deserialize(original.Replace("\"Version\": 1", "\"Version\": 1, \"Version\": 1")));
     }
 
     internal static void ConfigRoundTrip()

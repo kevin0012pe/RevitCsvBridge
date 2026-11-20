@@ -227,23 +227,86 @@ internal static class Program
         var service = new ElementToolsService();
         var window = new RoomTagCleanupWindow(service);
         var content = (FrameworkElement)window.Content;
+        window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+        Pump();
         Render(content, Path.Combine(output, "limpiar-inicial.png"), 1064, 640);
         var apply = Named<Button>(window, "ApplyButton");
+        var preview = Named<Button>(window, "PreviewButton");
+        var markSafe = Named<Button>(window, "MarkSafeButton");
+        var unmark = Named<Button>(window, "UnmarkButton");
+        var locate = Named<Button>(window, "LocateButton");
         var grid = Named<DataGrid>(window, "PreviewGrid");
-        Check(!apply.IsEnabled && service.CleanupPreviewCalls == 0, "No borrado automático al abrir");
-        Click(content, "Analizar etiquetas");
-        Check(service.CleanupPreviewCalls == 1 && apply.IsEnabled && grid.Items.Count == 3, "Vista previa de limpieza");
+        var search = Named<TextBox>(window, "SearchBox");
+        var reason = Named<TextBox>(window, "ReasonFilterBox");
+        var count = Named<TextBlock>(window, "CountText");
+        var rules = Named<ListBox>(window, "RulesList");
+        var category = Named<ComboBox>(window, "CategoryBox");
+        var family = Named<ComboBox>(window, "FamilyBox");
+        var type = Named<ComboBox>(window, "TypeBox");
+        var tabs = Named<TabControl>(window, "Tabs");
+        var contains = Named<CheckBox>(window, "ContainsQuestionBox");
+        var orphaned = Named<CheckBox>(window, "OrphanedBox");
+        var onlyQuestion = Named<CheckBox>(window, "OnlyQuestionBox");
+        Check(!apply.IsEnabled && service.CleanupPreviewCalls == 0 && rules.Items.Count == 1, "Una regla de limpieza y ningún borrado al abrir");
+        Check(onlyQuestion.IsChecked == true && contains.IsChecked == false && orphaned.IsChecked == false,
+            "La regla inicial solo busca interrogantes puros");
+        Check(category.Items.Cast<object>().Select(Label).Contains("Etiquetas de puerta") &&
+            category.Items.Cast<object>().Select(Label).Contains("Etiquetas de baranda"), "El catálogo de limpieza incluye etiquetas de puerta y baranda");
+        Click(preview);
+        Check(service.CleanupPreviewCalls == 1 && apply.IsEnabled && grid.Items.Count == 4 && tabs.SelectedIndex == 1,
+            "Vista previa de limpieza cambia a resultados");
         Render(content, Path.Combine(output, "limpiar-previa.png"), 1064, 640);
-        Render(content, Path.Combine(output, "limpiar-previa-minimo.png"), 864, 510);
-        Click(content, "Desmarcar todas");
-        Check(grid.Items.Cast<ElementOperationRow>().All(row => !row.Selected), "Desmarcar etiquetas detectadas");
-        Click(content, "Marcar detectadas");
-        Check(grid.Items.Cast<ElementOperationRow>().Count(row => row.Selected) == 1, "Solo se marcan etiquetas eliminables");
-        var option = Find<CheckBox>(content, item => item.Content?.ToString()?.IndexOf("Contiene", StringComparison.OrdinalIgnoreCase) >= 0);
-        Check(option != null, "Existe opción contiene interrogantes");
-        option!.IsChecked = true;
-        Check(!apply.IsEnabled && grid.Items.Count == 0, "Cambiar criterio de limpieza invalida vista previa");
+        Render(content, Path.Combine(output, "limpiar-previa-minimo.png"), 844, 510);
+        Click(unmark);
+        Check(!apply.IsEnabled && grid.Items.Cast<TagCleanupRow>().All(row => !row.Selected),
+            "Desmarcar visibles deshabilita el borrado sin marcas");
+        Click(markSafe);
+        Check(grid.Items.Cast<TagCleanupRow>().Count(row => row.Selected) == 1 &&
+            grid.Items.Cast<TagCleanupRow>().First(row => row.Selected).UniqueId == "room-tag-1",
+            "La selección masiva se limita a las coincidencias seguras");
+        var manual = grid.Items.Cast<TagCleanupRow>().Single(row => row.UniqueId == "door-tag-1");
+        var unavailable = grid.Items.Cast<TagCleanupRow>().Single(row => row.UniqueId == "room-tag-2");
+        var manualBox = Find<CheckBox>((DataGridRow)grid.ItemContainerGenerator.ContainerFromItem(manual));
+        var unavailableBox = Find<CheckBox>((DataGridRow)grid.ItemContainerGenerator.ContainerFromItem(unavailable));
+        Check(manualBox?.IsEnabled == true && unavailableBox?.IsEnabled == false, "El check permite revisar una puerta y protege la referencia no comprobable");
+        manualBox!.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        Pump();
+        Check(manual.Selected, "El check actualiza la marca de la etiqueta en revisión");
+        grid.SelectedItem = manual;
+        Click(locate);
+        Check(service.LocatedUniqueId == "door-tag-1" && manual.Selected, "Localizar conserva las marcas y usa el ID único");
+        search.Text = "baranda";
+        Check(grid.Items.Count == 1 && apply.IsEnabled && count.Text.Contains("2 fuera del filtro"),
+            "La búsqueda conserva y muestra el recuento de marcas ocultas");
+        search.Text = "";
+        reason.Text = "vinculo";
+        Check(grid.Items.Count == 1 && ReferenceEquals(grid.Items[0], unavailable), "Filtrar por motivo admite texto sin acento");
+        reason.Text = "";
+        tabs.SelectedIndex = 0;
+        Click(Named<Button>(window, "AddRuleButton"));
+        Check(!apply.IsEnabled && grid.Items.Count == 0 && rules.Items.Count == 2, "Añadir una regla invalida la revisión anterior");
+        category.SelectedItem = category.Items.Cast<object>().Single(choice => Label(choice) == "Etiquetas de baranda");
+        family.SelectedItem = family.Items.Cast<object>().Single(choice => Label(choice) == "Etiqueta de baranda");
+        type.SelectedItem = type.Items.Cast<object>().Single(choice => Label(choice) == "Marca");
+        onlyQuestion.IsChecked = false;
+        contains.IsChecked = true;
+        orphaned.IsChecked = true;
+        Render(content, Path.Combine(output, "limpiar-reglas-configuradas.png"), 1064, 640);
+        Click(preview);
+        var configuration = service.LastCleanupConfiguration!;
+        Check(configuration.Rules.Count == 2 && configuration.Rules[0].CategoryId == null &&
+            configuration.Rules[1].CategoryId == ElementToolsService.RailingTags &&
+            configuration.Rules[1].Family == "Etiqueta de baranda" && configuration.Rules[1].Type == "Marca" &&
+            configuration.Rules[1].ContainsQuestionMark && configuration.Rules[1].Orphaned,
+            "El análisis recibe reglas apiladas con categoría, familia, tipo y motivos");
+        var mixed = grid.Items.Cast<TagCleanupRow>().Single(row => row.UniqueId == "railing-tag-1");
+        Check(mixed.CanDelete && !mixed.Selected, "El texto mixto queda disponible para revisión manual");
+        service.InvalidatePreview();
+        Check(grid.Items.Count == 4 && !apply.IsEnabled, "Cambiar el modelo conserva las filas e invalida el borrado");
         window.Close();
+        Check(service.IsDisposed, "Cerrar la limpieza libera su sesión");
+
+        static string Label(object choice) => (string)choice.GetType().GetProperty("Label")!.GetValue(choice)!;
     }
 
     private static void CheckTitleBlocks(string output)

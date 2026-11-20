@@ -20,7 +20,7 @@ public class Application : ExternalApplication
         try
         {
             CreateRibbon();
-            TypeChangeController.Initialize(Application);
+            ElementToolsController.Initialize(Application);
             Diagnostics.Write("Cinta registrada");
         }
         catch (Exception error)
@@ -32,7 +32,7 @@ public class Application : ExternalApplication
 
     public override void OnShutdown()
     {
-        TypeChangeController.Shutdown(Application);
+        ElementToolsController.Shutdown(Application);
     }
 
     private void CreateRibbon()
@@ -58,25 +58,43 @@ public class Application : ExternalApplication
 
         var elementsPanel = Application.GetRibbonPanels(tabName).FirstOrDefault(item => item.Name == "Elementos")
             ?? Application.CreateRibbonPanel(tabName, "Elementos");
+        AddElementButton<SelectElementsCommand>(elementsPanel, "Seleccionar\nelementos",
+            "Seleccionar por alcance, categoría y parámetros. Combina grupos y aplica la selección nativa de Revit.",
+            false, SelectionIcon());
         AddElementButton<ChangeElementTypeCommand>(elementsPanel, "Cambiar\nfamilia / tipo",
             "Cambiar familias y tipos por reglas, revisar la vista previa e importar o exportar configuraciones JSON.", false);
-        AddElementButton<CleanRoomTagsCommand>(elementsPanel, "Limpiar\netiquetas ?",
-            "Detectar y eliminar etiquetas de habitaciones con interrogantes o sin habitación válida en la vista activa.", true);
+        AddElementButton<CleanRoomTagsCommand>(elementsPanel, "Limpiar\netiquetas",
+            "Detectar y revisar etiquetas de cualquier categoría con interrogantes o referencias huérfanas en la vista activa.", true);
         var sheetsPanel = Application.GetRibbonPanels(tabName).FirstOrDefault(item => item.Name == "Planos")
             ?? Application.CreateRibbonPanel(tabName, "Planos");
         AddElementButton<Kebimsky.TitleBlocks.Commands.ChangeTitleBlockCommand>(sheetsPanel, "Cambiar\nmembrete",
             "Cambiar el membrete conservando las casillas Sí/No de Conjunto y Datos, con respaldo y verificación.", false);
     }
 
-    private static void AddElementButton<T>(RibbonPanel panel, string text, string description, bool cleanup)
+    private static void AddElementButton<T>(RibbonPanel panel, string text, string description, bool cleanup, DrawingImage? icon = null)
         where T : IExternalCommand
     {
         var name = typeof(T).FullName!;
         if (panel.GetItems().Any(item => item.Name == name)) return;
         var button = (PushButton)panel.AddItem(new PushButtonData(name, text, typeof(Application).Assembly.Location, name));
         button.ToolTip = description;
-        button.Image = ElementIcon(cleanup);
-        button.LargeImage = ElementIcon(cleanup);
+        button.Image = button.LargeImage = icon ?? ElementIcon(cleanup);
+    }
+
+    private static DrawingImage SelectionIcon()
+    {
+        var drawing = new DrawingGroup();
+        using (var context = drawing.Open())
+        {
+            context.DrawRoundedRectangle(new SolidColorBrush(System.Windows.Media.Color.FromRgb(23, 108, 154)),
+                null, new Rect(1, 1, 30, 30), 6, 6);
+            var pen = new Pen(Brushes.White, 1.8) { DashStyle = DashStyles.Dash };
+            context.DrawRoundedRectangle(null, pen, new Rect(6, 6, 18, 17), 2, 2);
+            context.DrawGeometry(Brushes.White, null, Geometry.Parse("M 13,12 L 27,22 L 21,22 L 23,27 L 20,28 L 17,23 L 13,27 Z"));
+        }
+        var image = new DrawingImage(drawing);
+        image.Freeze();
+        return image;
     }
 
     private static DrawingImage ElementIcon(bool cleanup)

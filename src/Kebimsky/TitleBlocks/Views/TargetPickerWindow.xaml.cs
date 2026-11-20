@@ -10,7 +10,7 @@ public partial class TargetPickerWindow : Window
     public TargetPickerWindow(TargetPickerViewModel viewModel)
     {
         _viewModel = viewModel;
-        InitializeComponent();
+        Kebimsky.Views.WpfWindowResources.Initialize(this, InitializeComponent, "titleblocks/views/targetpickerwindow.xaml");
         DataContext = viewModel;
         Loaded += (_, _) => SearchBox.Focus();
     }

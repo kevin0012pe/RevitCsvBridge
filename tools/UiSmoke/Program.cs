@@ -20,7 +20,8 @@ internal static class Program
         try
         {
             string output = args.Length > 0 ? Path.GetFullPath(args[0]) : Path.Combine(Path.GetTempPath(), "Kebimsky-UI");
-            Directory.CreateDirectory(output);
+            string fixtures = Path.Combine(Path.GetTempPath(), "Kebimsky-UI-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(fixtures);
             var trace = new StringWriter();
             PresentationTraceSources.DataBindingSource.Listeners.Add(new TextWriterTraceListener(trace));
             PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Error;
@@ -43,7 +44,7 @@ internal static class Program
             var preset = new Preset { Name = "Demo", CategoryKeys = new List<string> { "-2000014" },
                 Columns = gateway.Snapshot.Elements[0].Parameters.Select(p => new ExportColumn { Header = p.Definition.Name, Parameter = p.Definition }).ToList() };
             var bundle = ExchangeService.CreateExport(gateway.Snapshot, preset);
-            var csvPath = Path.Combine(output, "demo.csv"); ExchangeService.Save(csvPath, bundle);
+            var csvPath = Path.Combine(fixtures, "demo.csv"); ExchangeService.Save(csvPath, bundle);
             var table = CsvCodec.Parse(bundle.Csv, ',');
             table[1][table[0].IndexOf("Observaciones")] = "Acabado aprobado";
             File.WriteAllText(csvPath, CsvCodec.Write(table, ','), new UTF8Encoding(true));
@@ -91,9 +92,10 @@ internal static class Program
             window.Close();
             CheckSourceSelection(output);
             CheckHostFilterParameterSelection(output);
-            CheckSourceUnitsAndColumnPreset(output);
+            CheckSourceUnitsAndColumnPreset(output, fixtures);
+            CheckElementSelector(output, fixtures);
             Check(string.IsNullOrWhiteSpace(trace.ToString()), "WPF binding errors: " + trace);
-            File.WriteAllText(Path.Combine(output, "ui-check.txt"), "PASS: export preview, host/link source selection, unloaded source disabled, source/category refresh and invalidation, combined per-source preview and link-only preview, cross-document UniqueId isolation, source-specific numeric units and magnitudes, column-only preset adapting to source units, CSV import preview, policy invalidation, validation switch default/binding/invalidation, stale model validation on/off/on, current old value and apply-time expectations, file invalidation, WPF binding trace. Normal and minimum-size screenshots saved. No Revit API calls.\n", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(output, "ui-check.txt"), "PASS: export preview, host/link source selection, unloaded source disabled, source/category refresh and invalidation, combined per-source preview and link-only preview, cross-document UniqueId isolation, source-specific numeric units and magnitudes, column-only preset adapting to source units, CSV import preview, policy invalidation, validation switch default/binding/invalidation, stale model validation on/off/on, current old value and apply-time expectations, file invalidation, selector category search and tag shortcut, selected view scope, grouped filters, deduplicated counts and selection, selector JSON export/import bindings and round-trip, rejected import preserves groups, empty selection preserves the current selection, WPF binding trace. Normal and minimum-size screenshots saved. No Revit API calls.\n", Encoding.UTF8);
             Console.WriteLine("UI smoke passed; images: " + output); return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
@@ -222,7 +224,7 @@ internal static class Program
             "Unchecking restores linked choices and preserves the current selection");
         window.Close();
     }
-    private static void CheckSourceUnitsAndColumnPreset(string output)
+    private static void CheckSourceUnitsAndColumnPreset(string output, string fixtures)
     {
         var gateway = new DemoGateway();
         const string lengthKey = "shared:2ca76cf8-4851-4403-9c6a-982ab0e25b0f";
@@ -267,7 +269,7 @@ internal static class Program
         Render(content, Path.Combine(output, "exportar-unidades-preview.png"));
         window.Close();
 
-        string presetFolder = Path.Combine(output, "presets-unidades");
+        string presetFolder = Path.Combine(fixtures, "presets-unidades");
         Directory.CreateDirectory(presetFolder);
         string presetPath = Path.Combine(presetFolder, "longitud-mm.json");
         var preset = new Preset
@@ -295,6 +297,263 @@ internal static class Program
             (string)linkedVm.ExportPreview[0]["__ModelKey"] == gateway.LinkedSnapshot.ModelKey,
             "The loaded column-only preset exports linked numeric values in their current units");
     }
+    private static void CheckElementSelector(string output, string fixtures)
+    {
+        var service = new DemoElementSelectorService();
+        var vm = new ElementSelectorViewModel(service);
+        var window = new ElementSelectorView(vm);
+        var content = (FrameworkElement)window.Content;
+        bool closed = false;
+        window.Closed += (_, _) => closed = true;
+        Render(content, Path.Combine(output, "selector-inicial.png"), 1074, 630);
+        var importButton = window.FindName("ImportConfigurationButton") as Button;
+        var exportButton = window.FindName("ExportConfigurationButton") as Button;
+        Check(ReferenceEquals(importButton?.Command, vm.ImportConfigurationCommand) &&
+            ReferenceEquals(exportButton?.Command, vm.ExportConfigurationCommand),
+            "Selector binds the visible import and export buttons to their commands");
+        Check(ReferenceEquals((window.FindName("ExampleButton") as Button)?.Command, vm.ExampleCommand) &&
+            ReferenceEquals((window.FindName("PreviewButton") as Button)?.Command, vm.PreviewCommand),
+            "Selector binds the element example and results preview actions");
+
+        var first = vm.Groups.Single();
+        first.Name = "Etiquetas de la planta";
+        Check(first.Scope.Value == SelectionScope.ActiveView && !vm.CountCommand.CanExecute(null),
+            "Selector starts with the active view and waits for a category");
+        var search = (TextBox)window.FindName("CategorySearch");
+        search.SetCurrentValue(TextBox.TextProperty, "muros");
+        Check(first.CategorySearch == "muros" &&
+            first.Categories.Cast<SelectionChecklistItem<SelectionCategory>>().Single().Item.Key == DemoElementSelectorService.WallKey,
+            "The category search binding narrows the checklist");
+        RunButton("Marcar lista");
+        search.SetCurrentValue(TextBox.TextProperty, "");
+        Check(Marked(first).SequenceEqual(new[] { DemoElementSelectorService.WallKey }), "Mark visible only marks search results");
+        first.ClearCategoriesCommand.Execute(null);
+        search.SetCurrentValue(TextBox.TextProperty, "habitaciones");
+        RunButton("Marcar etiquetas");
+        search.SetCurrentValue(TextBox.TextProperty, "");
+        Check(new HashSet<string>(Marked(first)).SetEquals(new[] { DemoElementSelectorService.DoorTagKey, DemoElementSelectorService.RoomTagKey }),
+            "The tag shortcut includes all tag categories, including categories outside the search");
+
+        vm.AddGroupCommand.Execute(null);
+        var second = vm.SelectedGroup!;
+        second.Name = "Ambientes de las vistas marcadas";
+        Check(second != first && second.CategorySearch == "" && !vm.SelectCommand.CanExecute(null),
+            "A new group keeps its own categories and scope and must be completed before selection");
+        second.Scope = second.Scopes.Single(choice => choice.Value == SelectionScope.SelectedViews);
+        Check(second.Views.Cast<SelectionChecklistItem<SelectionView>>().Where(view => view.IsSelected)
+            .Select(view => view.Item.Id).SequenceEqual(new[] { 100L }) && service.LastViews.SequenceEqual(new[] { 100L }),
+            "Views already selected in Revit are checked and supplied to the chosen scope");
+        second.Categories.Cast<SelectionChecklistItem<SelectionCategory>>()
+            .Single(choice => choice.Item.Key == DemoElementSelectorService.RoomTagKey).IsSelected = true;
+        second.AnalyzeCommand.Execute(null);
+        var sector = second.Filters.AddCondition();
+        sector.Parameter = sector.Parameters.Cast<ParameterChoice>().Single(choice => choice.Definition.Name == "Sector");
+        sector.Operator = FilterOperator.NotEqual;
+        sector.Value = "C";
+        var alternativeMarks = second.Filters.AddGroup();
+        alternativeMarks.MatchAll = false;
+        var north = alternativeMarks.AddCondition();
+        var mark = north.Parameters.Cast<ParameterChoice>().Single(choice => choice.Definition.Name == "Marca");
+        north.Parameter = mark;
+        north.Value = "Norte";
+        north.CaseSensitive = true;
+        alternativeMarks.AddCondition(mark).Value = "Sur";
+
+        Render(content, Path.Combine(output, "selector-grupos.png"), 1074, 630);
+        Check(Find<CheckBox>(content, box => box.DataContext == alternativeMarks && box.IsChecked == false) != null,
+            "The nested OR group is rendered in the selector's filter editor");
+        RunButton("Contar coincidencias");
+        Check(first.MatchCountLabel.StartsWith("2 ", StringComparison.Ordinal) && second.MatchCountLabel.StartsWith("2 ", StringComparison.Ordinal) &&
+            vm.Status.Contains("3") && service.ApplyCalls == 0, "The two groups match 2 + 2, with 3 unique IDs and no application on count");
+        Render(content, Path.Combine(output, "selector-coincidencias.png"), 1074, 630);
+        Render(content, Path.Combine(output, "selector-coincidencias-minimo.png"), (int)window.MinWidth - 20, (int)window.MinHeight - 40);
+        var categoryList = Find<ListBox>(content, list => ReferenceEquals(list.ItemsSource, second.Categories));
+        Check(categoryList?.ActualHeight >= 48,
+            $"Categories remain usable at minimum size with the view picker expanded (height: {categoryList?.ActualHeight})");
+        Check(importButton?.ActualWidth > 0 && exportButton?.ActualWidth > 0,
+            "Configuration actions remain visible at minimum window size");
+        CheckSelectorConfigurationRoundTrip(vm, fixtures);
+        RunButton("Seleccionar en Revit");
+        Check(service.ApplyCalls == 1 && new HashSet<long>(service.CurrentSelection).SetEquals(new[] { 11L, 12L, 15L }) && closed,
+            "Apply passes the deduplicated union to native selection and closes the modal window");
+
+        var emptyVm = new ElementSelectorViewModel(service);
+        var emptyWindow = new ElementSelectorView(emptyVm);
+        bool emptyClosed = false;
+        emptyWindow.Closed += (_, _) => emptyClosed = true;
+        var emptyGroup = emptyVm.Groups.Single();
+        emptyGroup.Scope = emptyGroup.Scopes.Single(choice => choice.Value == SelectionScope.Project);
+        emptyGroup.Categories.Cast<SelectionChecklistItem<SelectionCategory>>()
+            .Single(choice => choice.Item.Key == DemoElementSelectorService.RoomTagKey).IsSelected = true;
+        emptyGroup.AnalyzeCommand.Execute(null);
+        emptyGroup.Filters.AddCondition().Value = "Sin coincidencia";
+        emptyVm.SelectCommand.Execute(null);
+        Check(!emptyClosed && emptyVm.Status.Contains("Ningún elemento") && service.ApplyCalls == 1 &&
+            new HashSet<long>(service.CurrentSelection).SetEquals(new[] { 11L, 12L, 15L }),
+            "An empty result keeps the selector open and preserves the previous Revit selection");
+        emptyWindow.Close();
+        CheckSelectorModesAndExample(fixtures);
+
+        void RunButton(string label)
+        {
+            var button = Find<Button>(content, item => string.Equals(item.Content as string, label, StringComparison.Ordinal));
+            Check(button?.Command?.CanExecute(null) == true, $"Selector button {label} is bound and enabled");
+            button!.Command.Execute(null);
+        }
+    }
+
+    private static void CheckSelectorModesAndExample(string fixtures)
+    {
+        var service = new DemoElementSelectorService();
+        var vm = new ElementSelectorViewModel(service);
+        var exclusion = vm.Groups.Single();
+        exclusion.Mode = SelectionGroupMode.Exclude;
+        exclusion.Categories.Cast<SelectionChecklistItem<SelectionCategory>>()
+            .Single(category => category.Item.Key == DemoElementSelectorService.DoorTagKey).IsSelected = true;
+        vm.AddGroupCommand.Execute(null);
+        vm.SelectedGroup!.MarkTagsCommand.Execute(null);
+
+        vm.AddGroupCommand.Execute(null);
+        vm.SelectedGroup!.MarkTagsCommand.Execute(null);
+        vm.AddGroupCommand.Execute(null);
+        vm.SelectedGroup!.Mode = SelectionGroupMode.Disabled;
+        IReadOnlyList<SelectionPreviewRow> rows = Array.Empty<SelectionPreviewRow>();
+        int total = 0;
+        vm.PreviewRequested += (result, count) => { rows = result; total = count; };
+        Check(vm.PreviewCommand.CanExecute(null), "An incomplete disabled group does not block preview");
+        vm.PreviewCommand.Execute(null);
+        Check(total == 1 && rows.Count == 1 && rows[0].ViewId == 10 && rows[0].Count == 1 &&
+            rows[0].Category == "Etiquetas de habitaciones" && service.FindCalls == 3 && service.ApplyCalls == 0,
+            "Preview excludes door tags regardless of group order and deduplicates repeated occurrences within a view");
+        bool navigationRequested = false;
+        vm.NavigationRequested += () => navigationRequested = true;
+        vm.OpenPreviewView(rows[0].ViewId!.Value);
+        Check(navigationRequested && vm.RequestedViewId == 10, "Preview navigation requests the associated Revit view");
+
+        vm.ApplicationMode = SelectionApplicationMode.Add;
+        vm.SelectCommand.Execute(null);
+        Check(new HashSet<long>(service.CurrentSelection).SetEquals(new[] { 11L, 99L }), "Add preserves the starting selection");
+        vm.ApplicationMode = SelectionApplicationMode.Remove;
+        vm.SelectCommand.Execute(null);
+        Check(service.CurrentSelection.SequenceEqual(new[] { 99L }), "Remove preserves unrelated starting selection");
+        vm.ApplicationMode = SelectionApplicationMode.Replace;
+        vm.SelectCommand.Execute(null);
+        bool selectionApplied = false;
+        vm.SelectionApplied += () => selectionApplied = true;
+        vm.ApplicationMode = SelectionApplicationMode.Remove;
+        vm.SelectCommand.Execute(null);
+        Check(service.CurrentSelection.Count == 0 && selectionApplied, "Explicit Remove can clear the entire previous selection");
+
+        string path = Path.Combine(fixtures, "selector-modos.json");
+        vm.SaveConfiguration(path);
+        var imported = new ElementSelectorViewModel(service);
+        imported.LoadConfiguration(path);
+        Check(imported.ApplicationMode == SelectionApplicationMode.Remove &&
+            imported.Groups.Select(group => group.Mode).SequenceEqual(vm.Groups.Select(group => group.Mode)),
+            "The saved Revit action and all group modes survive an export and import");
+
+        var exampleVm = new ElementSelectorViewModel(service) { ExampleMode = SelectionExampleMode.Type };
+        bool exampleRequested = false;
+        exampleVm.ExampleRequested += () => exampleRequested = true;
+        exampleVm.ExampleCommand.Execute(null);
+        Check(exampleRequested && exampleVm.HasRequestedExample && service.PickCalls == 0,
+            "Element picking is deferred until the dialog closes");
+        exampleVm.CompleteExampleRequest();
+        var example = exampleVm.Groups.Single();
+        var filters = example.Filters.Children.OfType<ConditionEditor>().ToDictionary(condition => condition.Parameter!.Definition.Key);
+        Check(Marked(example).SequenceEqual(new[] { DemoElementSelectorService.RoomTagKey }) &&
+            filters["$family"].Value == "Etiqueta de ambiente" && filters["$type"].Value == "2.5 mm",
+            "A picked type seeds the category, family and type filters");
+        exampleVm.CountCommand.Execute(null);
+        Check(example.MatchCountLabel.StartsWith("1 ", StringComparison.Ordinal), "The example filters match the picked type");
+    }
+
+    private static void CheckSelectorConfigurationRoundTrip(ElementSelectorViewModel original, string fixtures)
+    {
+        string path = Path.Combine(fixtures, "selector.json");
+        original.SaveConfiguration(path);
+        var service = new DemoElementSelectorService(initiallySelectedView: 200, firstViewName: "Planta 02 renombrada");
+        var imported = new ElementSelectorViewModel(service);
+        imported.LoadConfiguration(path);
+
+        var groups = imported.Groups.ToArray();
+        Check(groups.Select(group => group.Name).SequenceEqual(original.Groups.Select(group => group.Name)) &&
+            groups.Select(group => group.Scope.Value).SequenceEqual(new[] { SelectionScope.ActiveView, SelectionScope.SelectedViews }),
+            "Selector import restores group names, order and scopes");
+        Check(new HashSet<string>(Marked(groups[0])).SetEquals(Marked(original.Groups[0])) &&
+            Marked(groups[1]).SequenceEqual(new[] { DemoElementSelectorService.RoomTagKey }),
+            "Selector import restores category checks per group");
+        var views = groups[1].Views.Cast<SelectionChecklistItem<SelectionView>>().Where(view => view.IsSelected).ToList();
+        Check(views.Count == 1 && views[0].Item.Id == 100 && views[0].Label == "Planta 02 renombrada",
+            "Selector import matches a renamed view by stable identity and replaces the preselection");
+        var filters = groups[1].Filters;
+        var sector = filters.Children.OfType<ConditionEditor>().Single();
+        var alternatives = filters.Children.OfType<GroupEditor>().Single();
+        var marks = alternatives.Children.OfType<ConditionEditor>().ToList();
+        Check(filters.MatchAll && sector.Parameter?.Definition.Name == "Sector" && sector.Operator == FilterOperator.NotEqual &&
+            sector.Value == "C" && !alternatives.MatchAll && marks.Count == 2 &&
+            marks.All(mark => mark.Parameter?.Definition.Name == "Marca") && marks[0].CaseSensitive &&
+            marks.Select(mark => mark.Value).SequenceEqual(new[] { "Norte", "Sur" }),
+            "Selector import restores nested AND/OR, parameter identities, operators, values and case sensitivity");
+        imported.CountCommand.Execute(null);
+        Check(groups.All(group => group.MatchCountLabel.StartsWith("2 ", StringComparison.Ordinal)) && imported.Status.Contains("3") &&
+            service.ApplyCalls == 0 && service.CurrentSelection.SequenceEqual(new[] { 99L }),
+            "Exported configuration counts the same unique elements without changing the native selection");
+        imported.PreviewRequested += (rows, total) =>
+        {
+            Check(total == 3 && rows.Sum(row => row.Count) == 4 && rows.Any(row => row.ViewId == 100 && row.Count == 2),
+                "Preview keeps view occurrences while reporting a unique total across views");
+        };
+        imported.PreviewCommand.Execute(null);
+
+        var invalid = SelectionConfigurationStore.Load(path);
+        invalid.Groups[1].Views[0] = new SelectionViewReference { UniqueId = "vista-no-disponible", Name = "Vista inexistente" };
+        string invalidPath = Path.Combine(fixtures, "selector-vista-inexistente.json");
+        SelectionConfigurationStore.Save(invalidPath, invalid);
+        var selectedGroup = imported.SelectedGroup;
+        bool rejected = false;
+        try { imported.LoadConfiguration(invalidPath); }
+        catch (FormatException error) { rejected = error.Message.Contains("Vista inexistente"); }
+        Check(rejected && imported.Groups.SequenceEqual(groups) && ReferenceEquals(imported.SelectedGroup, selectedGroup) &&
+            service.ApplyCalls == 0,
+            "Unresolved import preserves all current groups and leaves native selection untouched");
+
+        imported.SelectCommand.Execute(null);
+        Check(service.ApplyCalls == 1 && new HashSet<long>(service.CurrentSelection).SetEquals(new[] { 11L, 12L, 15L }),
+            "Restored groups pass the same deduplicated IDs to native selection on request");
+
+        imported.ResolveImportReference = _ => null;
+        bool canceled = false;
+        try { imported.LoadConfiguration(invalidPath); }
+        catch (OperationCanceledException) { canceled = true; }
+        Check(canceled && imported.Groups.SequenceEqual(groups), "Canceling reference reassignment preserves the previous configuration");
+
+        imported.ResolveImportReference = _ => new SelectionReferenceResolution(null);
+        imported.LoadConfiguration(invalidPath);
+        var disabled = imported.Groups[1];
+        Check(disabled.Mode == SelectionGroupMode.Disabled && disabled.ReferenceIssue?.Contains("Vista inexistente") == true,
+            "Skipping one missing view disables only the affected group");
+        imported.CountCommand.Execute(null);
+        Check(disabled.MatchCountLabel == "" && imported.Groups[0].MatchCountLabel.StartsWith("2 ", StringComparison.Ordinal),
+            "Groups with valid references can still be used after skipping a group");
+        string skippedPath = Path.Combine(fixtures, "selector-grupo-omitido.json");
+        imported.SaveConfiguration(skippedPath);
+        Check(SelectionConfigurationStore.Load(skippedPath).Groups[1].Views.Single().UniqueId == "vista-no-disponible",
+            "A skipped group keeps its unresolved original reference for later reassignment");
+
+        imported.SelectedGroup = disabled;
+        imported.ResolveImportReference = request =>
+            new SelectionReferenceResolution(request.Choices.Single(choice => choice.Label == "Plano A101").Key);
+        imported.ResolveGroupCommand.Execute(null);
+        var reassigned = imported.Groups[1];
+        Check(reassigned.ReferenceIssue == null && reassigned.Mode == SelectionGroupMode.Disabled &&
+            reassigned.Views.Cast<SelectionChecklistItem<SelectionView>>().Single(view => view.IsSelected).Item.Id == 200,
+            "A skipped group can be reassigned to another view and activated when ready");
+    }
+
+    private static IEnumerable<string> Marked(ElementSelectionGroup group) => group.Categories.Cast<SelectionChecklistItem<SelectionCategory>>()
+        .Where(category => category.IsSelected).Select(category => category.Item.Key);
+
     private static void Check(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
     private static void Render(FrameworkElement content, string path, int width = 1184, int height = 780)
     {
@@ -313,6 +572,121 @@ internal static class Program
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
         { var result = Find(VisualTreeHelper.GetChild(parent, i), predicate); if (result != null) return result; }
         return null;
+    }
+}
+
+internal sealed class DemoElementSelectorService : IElementSelectorService
+{
+    internal const string RoomTagKey = "-2000480";
+    internal const string DoorTagKey = "-2000460";
+    internal const string WallKey = "-2000011";
+    private static readonly SelectionCategory RoomTag = new(RoomTagKey, "Etiquetas de habitaciones", true);
+    private static readonly SelectionCategory DoorTag = new(DoorTagKey, "Etiquetas de puertas", true);
+    private static readonly SelectionCategory Walls = new(WallKey, "Muros", false);
+    private static readonly ParameterDefinition Sector = new() { Key = "project:sector", Name = "Sector", Kind = ValueKind.Text };
+    private static readonly ParameterDefinition Mark = new() { Key = "project:mark", Name = "Marca", Kind = ValueKind.Text };
+    private static readonly ParameterDefinition Family = new() { Key = "$family", Name = "Familia", Kind = ValueKind.Text };
+    private static readonly ParameterDefinition Type = new() { Key = "$type", Name = "Tipo", Kind = ValueKind.Text };
+    private static readonly IReadOnlyDictionary<long, ElementRecord> Records = new Dictionary<long, ElementRecord>
+    {
+        [11] = Record(11, RoomTag, "A", "Norte"),
+        [12] = Record(12, DoorTag, "A", "P-01"),
+        [13] = Record(13, Walls, "A", "M-01"),
+        [15] = Record(15, RoomTag, "B", "Sur"),
+        [16] = Record(16, RoomTag, "C", "Sur"),
+        [17] = Record(17, RoomTag, "A", "Techo"),
+        [18] = Record(18, RoomTag, "A", "Sur")
+    };
+
+    public DemoElementSelectorService(long initiallySelectedView = 100, string firstViewName = "Planta 02")
+    {
+        Views = new[]
+        {
+            new SelectionView(100, firstViewName, initiallySelectedView == 100, "a0dc95b1-98cb-4cf4-9b22-c2928d8fd441-00000064"),
+            new SelectionView(200, "Plano A101", initiallySelectedView == 200, "a0dc95b1-98cb-4cf4-9b22-c2928d8fd441-000000c8")
+        };
+    }
+
+    public string ActiveViewName => "Planta 01";
+    public string? ActiveSheetName => null;
+    public IReadOnlyList<SelectionView> Views { get; }
+    public IReadOnlyCollection<long> LastViews { get; private set; } = Array.Empty<long>();
+    public IReadOnlyCollection<long> CurrentSelection { get; private set; } = new[] { 99L };
+    public int ApplyCalls { get; private set; }
+    public int FindCalls { get; private set; }
+    public int PickCalls { get; private set; }
+
+    public IReadOnlyList<SelectionCategory> GetCategories(SelectionScope scope, IReadOnlyCollection<long> viewIds)
+    {
+        LastViews = viewIds.ToArray();
+        var keys = new HashSet<string>(Ids(scope, viewIds).Select(id => Records[id].CategoryKey), StringComparer.Ordinal);
+        return new[] { RoomTag, DoorTag, Walls }.Where(category => keys.Contains(category.Key)).ToList();
+    }
+
+    public IReadOnlyList<ParameterDefinition> GetParameters(SelectionScope scope, IReadOnlyCollection<long> viewIds,
+        IReadOnlyCollection<string> categoryKeys) => new[] { Mark, Sector, Family, Type };
+
+    public IReadOnlyList<SelectionMatch> FindMatches(SelectionScope scope, IReadOnlyCollection<long> viewIds,
+        IReadOnlyCollection<string> categoryKeys, FilterNode filter)
+    {
+        FindCalls++;
+        var matches = FilterEngine.CreateMatcher(filter);
+        if (scope == SelectionScope.SelectedViews)
+            return viewIds.SelectMany(viewId => Occurrences(Ids(scope, new[] { viewId }), viewId,
+                Views.Single(view => view.Id == viewId).Name)).ToList();
+        return Occurrences(Ids(scope, viewIds), scope == SelectionScope.ActiveView ? 10L : null,
+            scope == SelectionScope.ActiveView ? ActiveViewName : "Proyecto").ToList();
+
+        IEnumerable<SelectionMatch> Occurrences(IEnumerable<long> ids, long? viewId, string viewName) => ids
+            .Where(id => categoryKeys.Contains(Records[id].CategoryKey) && matches(Records[id]))
+            .Select(id => new SelectionMatch(id, Records[id].CategoryName, viewId, viewName));
+    }
+
+    public int ApplySelection(IReadOnlyCollection<long> ids, SelectionApplicationMode mode)
+    {
+        ApplyCalls++;
+        CurrentSelection = mode switch
+        {
+            SelectionApplicationMode.Add => CurrentSelection.Union(ids).ToArray(),
+            SelectionApplicationMode.Remove => CurrentSelection.Except(ids).ToArray(),
+            _ => ids.ToArray()
+        };
+        return CurrentSelection.Count;
+    }
+
+    public SelectionExample? PickExample()
+    {
+        PickCalls++;
+        return new SelectionExample(RoomTagKey, "Etiqueta de ambiente", "2.5 mm");
+    }
+
+    public void OpenView(long viewId) { }
+
+    private static IEnumerable<long> Ids(SelectionScope scope, IReadOnlyCollection<long> viewIds) => scope switch
+    {
+        SelectionScope.ActiveView => new[] { 11L, 12L, 13L },
+        SelectionScope.SelectedViews => viewIds.SelectMany(id => id == 100 ? new[] { 11L, 15L, 16L, 17L } : new[] { 18L }).Distinct(),
+        SelectionScope.Project => Records.Keys,
+        _ => Array.Empty<long>()
+    };
+
+    private static ElementRecord Record(long id, SelectionCategory category, string sector, string mark)
+    {
+        string uniqueId = "selector-" + id;
+        string family = category == RoomTag ? "Etiqueta de ambiente" : category.Name;
+        string type = id == 11 ? "2.5 mm" : "3.5 mm";
+        return new ElementRecord
+        {
+            Id = id.ToString(System.Globalization.CultureInfo.InvariantCulture), UniqueId = uniqueId,
+            CategoryKey = category.Key, CategoryName = category.Name,
+            Family = family, TypeName = type,
+            Parameters = new List<ParameterValue> { Value(Sector, sector), Value(Mark, mark), Value(Family, family), Value(Type, type) }
+        };
+
+        ParameterValue Value(ParameterDefinition definition, string text) => new()
+        {
+            Definition = definition, OwnerUniqueId = uniqueId, HasValue = true, RawValue = text, ExportValue = text
+        };
     }
 }
 

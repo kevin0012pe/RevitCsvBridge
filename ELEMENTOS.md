@@ -1,8 +1,24 @@
-# Cambiar familias y tipos; limpiar etiquetas de habitaciones
-
-Estas herramientas añaden **dos botones** al panel **Elementos** de la pestaña **Kebimsky**. La herramienta existente **Parámetros CSV** permanece disponible en su panel.
+# Herramientas de elementos
 
 La ampliación `0.1.0-preview.14` incorpora categorías por regla, revisión filtrada y una ventana de cambio de tipos que permite seguir trabajando en Revit. El estado de compilación, pruebas e instalación se registra en [TESTING.md](TESTING.md). Las DLL se cargan al iniciar Revit; si ya estaba abierto al actualizar, guarde su trabajo y reinícielo.
+
+## Seleccionar elementos
+
+1. En un proyecto, abra **Kebimsky → Elementos → Seleccionar elementos**.
+2. Elija **Vista activa**, **Lámina activa**, **Vistas y láminas seleccionadas** o **Todo el proyecto**. En una lámina, **Vista activa** busca en la propia lámina. **Lámina activa** incluye también sus vistas colocadas. En el alcance de varias vistas puede marcar vistas y láminas en la lista. Las vistas de las ventanas gráficas preseleccionadas en Revit aparecen marcadas.
+3. Marque las categorías que quiere incluir. **Marcar etiquetas** cubre las categorías de etiquetas del alcance. **Tomar ejemplo** usa un elemento de Revit para buscar por categoría, familia o tipo en el alcance elegido.
+4. Pulse **Analizar parámetros** para añadir condiciones de instancia o tipo con **Todas (Y)** o **Cualquiera (O)**. Los parámetros con el sufijo **Elemento etiquetado** corresponden al elemento que identifica la etiqueta. Por ejemplo, use **Departamento** de la habitación para seleccionar sus etiquetas.
+5. Use **+ Grupo** para combinar reglas. El selector une los grupos en **Incluir** y resta las coincidencias de **Excluir**. Los grupos **Desactivados** se pueden volver a usar cambiando su estado.
+6. **Contar coincidencias** muestra el total de elementos únicos y el recuento por grupo. **Vista previa** muestra el desglose por vista y categoría y permite abrir una vista para revisarla. Vuelva a abrir el selector en el mismo proyecto para recuperar la configuración de la revisión.
+7. Elija **Reemplazar**, **Sumar** o **Quitar** y pulse **Seleccionar en Revit**. Revit resalta en azul los elementos visibles. Quitar la última coincidencia de la selección actual deja la selección vacía.
+
+El selector trabaja con el modelo activo y sus elementos de vínculo como instancias. Los elementos internos de un archivo vinculado se pueden seleccionar al abrir ese archivo como modelo activo.
+
+### Importar y exportar configuración del selector
+
+**Exportar configuración** guarda en JSON los grupos con sus estados, alcances, vistas, categorías y filtros, además de la operación sobre la selección actual. Los JSON anteriores se importan con los grupos en **Incluir** y la operación **Reemplazar**.
+
+Los alcances **Vista activa** y **Lámina activa** se aplican al contexto con el que empieza la revisión. En **Vistas y láminas seleccionadas**, Kebimsky busca cada vista por su identificador persistente y luego por su nombre si es inequívoco. Si falta una referencia, puede seleccionar un reemplazo, desactivar el grupo para resolverlo después o cancelar la importación.
 
 ## Cambiar familia / tipo
 
@@ -14,9 +30,20 @@ La ampliación `0.1.0-preview.14` incorpora categorías por regla, revisión fil
 6. **Localizar en Revit** selecciona y acerca el elemento de la fila; abre su vista si es una anotación de otra vista. Navegar o localizar no cambia el conjunto analizado. Pulse de nuevo **Revisar cambios** cuando quiera capturar otra vista o selección.
 7. Pulse **Aplicar cambios marcados** y confirme el total, incluidos los elementos marcados ocultos por los filtros. La operación se puede deshacer en Revit. Los controles quedan temporalmente deshabilitados mientras Revit procesa una solicitud.
 
-La ventana permanece vinculada al proyecto indicado en su cabecera. Si activa otro proyecto, la herramienta se pausa hasta volver al original; para trabajar en el nuevo, cierre la ventana y vuelva a abrirla allí. Si edita el modelo, los resultados se conservan para consultarlos pero debe actualizar la revisión antes de aplicar. **Actualizar familias** vuelve a leer los tipos cargados sin cerrar la herramienta. La lectura y escritura del modelo se ejecutan mediante eventos externos de Revit; los lotes grandes pueden ocupar temporalmente la aplicación.
+La ventana permanece vinculada al proyecto indicado en su cabecera. Si activa otro proyecto, la herramienta se pausa hasta volver al original; para trabajar en el nuevo, cierre la ventana y vuelva a abrirla allí. Si edita el modelo, los resultados se conservan para consultarlos pero debe actualizar la revisión antes de aplicar. **Actualizar catálogo** vuelve a leer los tipos y estilos disponibles sin cerrar la herramienta. La lectura y escritura del modelo se ejecutan mediante eventos externos de Revit; los lotes grandes pueden ocupar temporalmente la aplicación.
 
 La configuración de ejemplo [configs/Cambio-CSRT.json](configs/Cambio-CSRT.json) cambia `CSRT_Habitaciongeneral : 2mm` por `CSRT_HabitacionStandar : 2.5mm` en la vista activa. No impone una condición al nombre de habitación: cambia todas las instancias compatibles del origen indicado dentro de ese alcance. Cargue la familia de destino en Revit antes de usarla.
+
+### Anotaciones y láminas
+
+| Categoría en Revit | Qué puede cambiar |
+| --- | --- |
+| **Cotas** | Tipos compatibles de cotas permanentes. La comprobación incluye sus referencias y textos personalizados. |
+| **Cotas de elevación** | Tipos de cotas puntuales, incluidas las NPT. Si cambia la base de elevación, el aviso aparece en la revisión y en la confirmación de las filas marcadas. |
+| **Notas de texto** | Estilos de notas existentes. Se comprueban el contenido, el anclaje y los extremos de las directrices. El nuevo estilo puede redistribuir los renglones. |
+| **Líneas** | Estilos de líneas de detalle. Elija **Estilos de línea** en el campo Familia o use **Tomar de un elemento**. Se verifica el trazado. |
+| **Elementos de detalle** | Tipos de regiones de relleno. Se comprueban sus contornos y se avisa si cambia el enmascaramiento. |
+| **Ventanas gráficas** | Tipos que controlan el título y la línea de las vistas en láminas. Se comprueba la vista colocada, la lámina y la posición de la ventana gráfica. |
 
 ### Cómo se evalúan las condiciones
 
@@ -37,22 +64,29 @@ Ejemplo: con **Incluir** `baño;accesible`, **Cualquiera** acepta un nombre que 
 
 El formato `kebimsky.type-rules` exporta la versión `2` y admite importar la versión `1`. Las reglas antiguas deducen su categoría cuando las familias cargadas permiten identificarla sin ambigüedad; en caso contrario debe elegirla antes de analizar o exportar. Los archivos malformados y versiones desconocidas se rechazan. Si el destino no está cargado, tiene coincidencias ambiguas o no es compatible con un elemento, la vista previa lo indica; la herramienta no carga familias automáticamente. El ejemplo CSRT se mantiene en versión 1 para comprobar esa compatibilidad.
 
-## Limpiar etiquetas ?
+## Limpiar etiquetas
 
-1. Active la vista que quiere revisar y pulse **Kebimsky → Elementos → Limpiar etiquetas ?**.
-2. Elija los criterios de detección:
-   - **Solo interrogantes:** texto compuesto únicamente por `?`, ignorando espacios y saltos de línea.
-   - **Contiene interrogantes:** también detecta texto mixto, por ejemplo `101 ?`. Actívelo solo si ese texto representa un error en su modelo.
-   - **Huérfanas:** etiquetas sin una referencia de habitación válida.
-   - **Sin habitación:** etiquetas cuya habitación no se puede resolver, siempre que el vínculo necesario esté disponible.
-3. Genere la vista previa. Revise el texto y el motivo; desmarque las etiquetas que quiera conservar.
-4. Pulse **Eliminar seleccionadas** y confirme la cantidad revisada.
+La herramienta revisa las etiquetas Revit del modelo anfitrión con la **vista activa** como alcance. Incluye etiquetas de puertas, barandas, muros, materiales y multicategoría, además de habitaciones, áreas y espacios. Una etiqueta del anfitrión puede apuntar a un elemento local o vinculado. Para retirar una etiqueta que pertenece a un vínculo, abra ese RVT como anfitrión.
 
-La limpieza está limitada a **etiquetas de habitaciones de la vista activa**. Las etiquetas fijadas, las que pertenecen a grupos y las asociadas a vínculos descargados o no comprobables se omiten. Estar fuera del contorno de la habitación (`IsInRoom == false`) no es por sí solo motivo de borrado. El borrado no se ejecuta al abrir la ventana ni al generar la vista previa.
+1. Active la vista que quiere revisar y pulse **Kebimsky → Elementos → Limpiar etiquetas**.
+2. En **Reglas**, seleccione opcionalmente categoría, familia y tipo. Use **Añadir regla** para combinar categorías o criterios. Una etiqueta que cumple los filtros de una regla entra en la revisión si coincide con cualquiera de sus motivos. Basta con que coincida una regla, y cada etiqueta aparece una sola vez.
+
+   - **Solo ? o ???** detecta texto formado únicamente por interrogantes, ignorando espacios y saltos de línea. Es la regla inicial para todas las categorías.
+   - **Contiene ?** incluye interrogantes solos y texto mixto como `101 ?`.
+   - **Huérfana** detecta etiquetas con referencias perdidas, con o sin interrogantes en el texto. Si la referencia no se puede comprobar, se indica en el motivo.
+
+3. Pulse **Analizar etiquetas** y revise **Resultados**. Puede buscar, filtrar por motivo o pulsar **Localizar en Revit** para revisar una fila en planta. La tabla identifica la categoría, el texto, el origen y el elemento etiquetado cuando se puede resolver. Para habitaciones, muestra su número y nombre.
+4. Revise el total marcado y pulse **Eliminar seleccionadas**. La selección automática exige texto compuesto solo por interrogantes y ausencia confirmada del elemento etiquetado. Las demás coincidencias verificables se marcan manualmente. Las etiquetas fijadas, agrupadas o con referencias no comprobables quedan fuera del borrado.
+
+Las vistas dependientes pueden compartir anotaciones con su vista principal. Si Revit indica que el borrado afectaría elementos ajenos a la selección, se revierte el lote y el mensaje identifica la etiqueta y los elementos afectados. Use **Deshacer** en Revit para revertir un lote completado.
+
+### Importar y exportar reglas de limpieza
+
+En **Reglas**, use **Exportar JSON** para compartir la lista y **Importar JSON** para reemplazarla. Tras importar, pulse **Analizar etiquetas** en la vista que quiere revisar. El formato `kebimsky.tag-cleanup-rules`, versión `1`, conserva el orden, los identificadores de categoría y los nombres exactos de familia y tipo. El [ejemplo de limpieza](configs/Limpieza-Etiquetas.json) combina dos reglas. Detecta etiquetas de puertas con interrogantes solos o huérfanas y etiquetas de barandas huérfanas.
 
 ## Comportamiento y límites
 
-- Cambiar reglas, alcance u opciones invalida la vista previa. Editar el documento también invalida la revisión del cambio de tipos. Se vuelve a comprobar el modelo al aplicar. Los filtros de lectura, checks y la navegación no cambian el conjunto revisado.
+- Cambiar reglas, alcance u opciones, o editar el documento, invalida la vista previa. Se vuelve a comprobar el modelo al aplicar. En la limpieza, cambiar de vista exige analizar de nuevo. Los filtros de la tabla y la selección de filas se pueden ajustar sobre los resultados actuales.
 - Se conservan los elementos fuera del alcance seleccionado. No se modifican documentos vinculados ni se guarda o sincroniza automáticamente el RVT.
 - Se usa el cambio de tipo nativo de Revit. Se comprueban posición, fijación y, en Room Tags e IndependentTags, referencias y líneas directrices antes/después; si no se conservan, se revierte el lote. No se crean parámetros ni se remapean parámetros incompatibles entre familias; revise el resultado cuando las familias tengan esquemas diferentes.
 - Las operaciones se agrupan para deshacerlas como una sola acción. Si Revit rechaza una modificación o el borrado incluye dependientes ajenos a la selección revisada, se revierte la operación.

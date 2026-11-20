@@ -24,7 +24,7 @@
             <TextBlock x:Name="ContextText" TextWrapping="Wrap"/>
         </Border>
         <DockPanel x:Name="Toolbar" Grid.Row="2" Margin="0,0,0,10">
-            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right"><Button Content="Actualizar familias" Click="RefreshTypesClick" ToolTip="Vuelve a leer los tipos cargados en este proyecto."/><Button Content="Importar…" Click="ImportClick" ToolTip="Importar configuración JSON"/><Button Content="Exportar…" Click="ExportClick" ToolTip="Exportar configuración JSON"/></StackPanel>
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right"><Button Content="Actualizar catálogo" Click="RefreshTypesClick" ToolTip="Vuelve a leer los tipos y estilos disponibles en el proyecto."/><Button Content="Importar…" Click="ImportClick" ToolTip="Importar configuración JSON"/><Button Content="Exportar…" Click="ExportClick" ToolTip="Exportar configuración JSON"/></StackPanel>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="¿Dónde buscar?" Margin="0,0,10,0" VerticalAlignment="Center"/><ComboBox x:Name="ScopeBox" Width="185" SelectionChanged="ScopeChanged" DisplayMemberPath="Label" SelectedValuePath="Value"/></StackPanel>
         </DockPanel>
         <TabControl Grid.Row="3" x:Name="Tabs">
@@ -49,7 +49,7 @@
                                     <TextBlock Text="1. QUÉ QUIERES CAMBIAR" FontWeight="SemiBold" Foreground="#176C9A" Margin="0,0,0,6"/>
                                     <Button x:Name="PickSourceButton" Content="Tomar de un elemento…" Click="PickSourceClick" HorizontalAlignment="Left" Margin="0,0,0,9"/>
                                     <TextBlock Text="Familia actual" Margin="0,0,0,4"/><ComboBox x:Name="SourceFamilyBox" IsEditable="True" IsTextSearchEnabled="False" SelectionChanged="EditorSelectionChanged"/>
-                                    <TextBlock Text="Tipo actual" Margin="0,10,0,4"/><ComboBox x:Name="SourceTypeBox" IsEditable="True" IsTextSearchEnabled="False" SelectionChanged="EditorSelectionChanged"/>
+                                    <TextBlock Text="Tipo o estilo actual" Margin="0,10,0,4"/><ComboBox x:Name="SourceTypeBox" IsEditable="True" IsTextSearchEnabled="False" SelectionChanged="EditorSelectionChanged"/>
                                     <TextBlock Text="Un campo vacío acepta cualquier familia o tipo de la categoría elegida." TextWrapping="Wrap" Foreground="#536C7C" Margin="0,9,0,0"/>
                                 </StackPanel></Border>
                                 <TextBlock Grid.Column="1" Text="→" FontSize="25" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#176C9A"/>
@@ -57,11 +57,11 @@
                                     <TextBlock Text="2. POR CUÁL REEMPLAZARLO" FontWeight="SemiBold" Foreground="#286D42" Margin="0,0,0,6"/>
                                     <Button x:Name="PickTargetButton" Content="Tomar de un elemento…" Click="PickTargetClick" HorizontalAlignment="Left" Margin="0,0,0,9"/>
                                     <TextBlock Text="Nueva familia" Margin="0,0,0,4"/><ComboBox x:Name="TargetFamilyBox" IsEditable="True" IsTextSearchEnabled="False" SelectionChanged="EditorSelectionChanged"/>
-                                    <TextBlock Text="Nuevo tipo" Margin="0,10,0,4"/><ComboBox x:Name="TargetTypeBox" IsEditable="True" IsTextSearchEnabled="False" SelectionChanged="EditorSelectionChanged"/>
-                                    <TextBlock Text="El reemplazo debe estar cargado y pertenecer a la misma categoría." TextWrapping="Wrap" Foreground="#536C7C" Margin="0,9,0,0"/>
+                                    <TextBlock Text="Tipo o estilo de destino" Margin="0,10,0,4"/><ComboBox x:Name="TargetTypeBox" IsEditable="True" IsTextSearchEnabled="False" SelectionChanged="EditorSelectionChanged"/>
+                                    <TextBlock Text="El destino debe estar disponible en el proyecto y pertenecer a la misma categoría." TextWrapping="Wrap" Foreground="#536C7C" Margin="0,9,0,0"/>
                                 </StackPanel></Border>
                             </Grid>
-                            <Expander Header="Buscar reemplazo entre los tipos de esta categoría" Margin="0,0,0,12"><ComboBox x:Name="TargetChoiceBox" DisplayMemberPath="Label" SelectionChanged="TargetChoiceChanged" Margin="0,8,0,0"/></Expander>
+                            <Expander Header="Buscar destino entre los tipos y estilos de esta categoría" Margin="0,0,0,12"><ComboBox x:Name="TargetChoiceBox" DisplayMemberPath="Label" SelectionChanged="TargetChoiceChanged" Margin="0,8,0,0"/></Expander>
                             <Expander x:Name="ConditionsExpander" Header="3. Condiciones opcionales · cambiar solo algunos elementos" Background="White" Padding="10" BorderBrush="#D9E1E8" BorderThickness="1"><StackPanel Margin="0,9,0,0">
                                 <TextBlock x:Name="ConditionHintText" TextWrapping="Wrap" Foreground="#536C7C" Margin="0,0,0,9"/>
                                 <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="Dato que quieres comprobar" Margin="0,0,0,4"/><ComboBox x:Name="FieldBox" DisplayMemberPath="Label" SelectedValuePath="Value" SelectionChanged="EditorSelectionChanged"/></StackPanel><StackPanel Grid.Column="2"><TextBlock Text="Nombre del parámetro, si corresponde" Margin="0,0,0,4"/><TextBox x:Name="ParameterBox"/></StackPanel></Grid>
@@ -109,7 +109,7 @@
                 </Grid>
             </TabItem>
         </TabControl>
-        <TextBlock x:Name="StatusText" Grid.Row="4" Text="Cargando familias del proyecto…" Margin="3,10,3,7" TextWrapping="Wrap"/>
+        <TextBlock x:Name="StatusText" Grid.Row="4" Text="Cargando tipos y estilos del proyecto…" Margin="3,10,3,7" TextWrapping="Wrap"/>
         <DockPanel Grid.Row="5"><StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button x:Name="CloseButton" Content="Cerrar" Click="CloseClick"/><Button x:Name="PreviewButton" Content="Actualizar / revisar cambios →" Click="PreviewClick" ToolTip="Analiza la vista o selección actual de Revit y reemplaza la revisión anterior."/><Button x:Name="ApplyButton" Content="Aplicar cambios marcados…" Click="ApplyClick" IsEnabled="False" Background="#176C9A" Foreground="White" FontWeight="SemiBold"/></StackPanel></DockPanel>
     </Grid>
 </Window>

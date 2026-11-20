@@ -51,7 +51,7 @@ public partial class TypeChangeWindow : Window
     public TypeChangeWindow(ITypeChangeSession session)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
-        InitializeComponent();
+        WpfWindowResources.Initialize(this, InitializeComponent, "views/typechangewindow.xaml");
         ScopeBox.ItemsSource = new[]
         {
             new Choice<ElementToolScope>(ElementToolScope.ActiveView, "Vista activa"),
@@ -77,7 +77,7 @@ public partial class TypeChangeWindow : Window
     {
         if (_initialized) return;
         _initialized = true;
-        await RunAsync("Cargando familias del proyecto…", async () =>
+        await RunAsync("Cargando tipos y estilos del proyecto…", async () =>
         {
             await LoadTypesAsync();
             if (_closed) return;
@@ -230,8 +230,8 @@ public partial class TypeChangeWindow : Window
         SourceFamilyBox.IsEnabled = TargetFamilyBox.IsEnabled = SourceTypeBox.IsEnabled =
             TargetTypeBox.IsEnabled = TargetChoiceBox.IsEnabled = types.Count > 0;
         CategoryHintText.Text = category == null ? "Selecciona la categoría de este cambio." :
-            types.Count == 0 ? "Esta categoría no tiene tipos cargados. Elige otra o actualiza las familias." :
-            $"{types.Select(t => t.Family).Distinct().Count()} familias · {types.Count} tipos cargados en esta categoría.";
+            types.Count == 0 ? "Esta categoría no tiene tipos o estilos disponibles. Elige otra o actualiza el catálogo." :
+            $"{types.Count} tipos o estilos disponibles en esta categoría.";
     }
 
     private static void SetChoices(ComboBox box, IList<string> choices, bool clearIncompatible)
@@ -450,14 +450,14 @@ public partial class TypeChangeWindow : Window
     {
         ReadEditor();
         InvalidatePreview();
-        await RunAsync("Actualizando familias cargadas…", async () =>
+        await RunAsync("Actualizando el catálogo de tipos y estilos…", async () =>
         {
             int index = RulesList.SelectedIndex;
             await LoadTypesAsync();
             if (_closed) return;
             InferCategories();
             RebuildRuleList(index);
-            StatusText.Text = "Familias actualizadas. Pulsa Actualizar / revisar cambios para comprobar las reglas.";
+            StatusText.Text = "Catálogo actualizado. Pulsa Actualizar / revisar cambios para comprobar las reglas.";
         });
     }
     private async void PreviewClick(object sender, RoutedEventArgs e)
@@ -485,11 +485,14 @@ public partial class TypeChangeWindow : Window
     {
         CommitGridEdit();
         if (_busy || !_previewValid || !_session.IsAvailable) return;
-        int count = _rows.Count(row => row.Selected && row.Status == "Por cambiar");
+        var marked = _rows.Where(row => row.Selected && row.Status == "Por cambiar").ToList();
+        int count = marked.Count;
         if (count == 0) { StatusText.Text = "Marca al menos una fila con estado «Por cambiar»."; return; }
-        int hidden = _rows.Count(row => row.Selected && row.Status == "Por cambiar" && !FilterResult(row));
-        string message = $"Se cambiará la familia y el tipo de {count} elementos revisados." +
-            (hidden > 0 ? $"\n{hidden} de ellos están ocultos por los filtros actuales." : "") + "\n\n¿Aplicar los cambios marcados?";
+        int hidden = marked.Count(row => !FilterResult(row));
+        string[] warnings = marked.Select(row => row.Warning).Where(warning => warning.Length > 0).Distinct().ToArray();
+        string message = $"Se cambiará el tipo o estilo de {count} elementos revisados." +
+            (hidden > 0 ? $"\n{hidden} de ellos están ocultos por los filtros actuales." : "") +
+            (warnings.Length > 0 ? "\n\n" + string.Join("\n", warnings) : "") + "\n\n¿Aplicar los cambios marcados?";
         if (MessageBox.Show(this, message, "Kebimsky · Confirmar cambios", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         await RunAsync("Aplicando los cambios marcados…", async () =>
         {

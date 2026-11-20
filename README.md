@@ -1,21 +1,24 @@
 # Kebimsky
 
-## Entrega actual: 0.1.0-preview.14
+## Entrega actual — 0.1.0-preview.23
 
-Código de las cuatro herramientas integradas en `Kebimsky.dll`:
+Herramientas de `Kebimsky.dll`
 
 | Panel | Herramienta | Guía |
 | --- | --- | --- |
 | Intercambio de datos | Parámetros CSV | Instrucciones más abajo |
+| Elementos | Seleccionar elementos por alcance, categoría y filtros | [ELEMENTOS.md](ELEMENTOS.md#seleccionar-elementos) |
 | Elementos | Cambiar familia / tipo por categoría, ventana no modal y resultados filtrados | [ELEMENTOS.md](ELEMENTOS.md) |
-| Elementos | Limpiar etiquetas de habitaciones con interrogantes | [ELEMENTOS.md](ELEMENTOS.md) |
+| Elementos | Limpiar etiquetas con interrogantes o huérfanas mediante reglas por categoría | [ELEMENTOS.md](ELEMENTOS.md#limpiar-etiquetas) |
 | Planos | Cambiar membrete conservando casillas de Conjunto y Datos | [MEMBRETES.md](MEMBRETES.md) |
 
-Esta entrega se dirige a **Revit 2023 y 2025**, con DLL e instaladores MSI independientes. Consulte [TESTING.md](TESTING.md) para el estado de compilación, pruebas e instalación. La validación funcional de la ventana no modal y del cambio de etiquetas sobre un modelo real sigue pendiente. Se conservan las configuraciones de 2027 en el proyecto, pero esta ampliación no se valida para ese año.
+Esta entrega se dirige a **Revit 2023 y 2025**. Cada año usa su propia DLL. El MSI combinado instala ambas ediciones de Kebimsky y también hay instaladores individuales por año. Consulte [TESTING.md](TESTING.md) para el estado de compilación, pruebas e instalación. La validación funcional de la ventana no modal y del cambio de etiquetas sobre un modelo real sigue pendiente. Se conservan las configuraciones de 2027 en el proyecto, pero esta ampliación no se valida para ese año.
 
-**Cambiar familia / tipo** permite elegir una categoría por regla, tomar origen y destino desde elementos del modelo, localizar resultados y filtrar por checks, texto o estado. Las listas de familias y tipos respetan la categoría elegida. La ventana permanece abierta mientras se navega por Revit y conserva el conjunto revisado; si se modifica el modelo, exige actualizar antes de aplicar. Los archivos de configuración antiguos se importan y las nuevas exportaciones incluyen la categoría.
+**Cambiar familia / tipo** permite elegir una categoría por regla, tomar origen y destino desde elementos del modelo, localizar resultados y filtrar por checks, texto o estado. Incluye cotas permanentes, cotas de elevación, notas de texto, estilos de líneas de detalle, regiones de relleno y tipos de ventanas gráficas. La ventana permanece abierta mientras se navega por Revit y conserva el conjunto revisado. Si se modifica el modelo, exige actualizar antes de aplicar. Los archivos de configuración antiguos se importan y las nuevas exportaciones incluyen la categoría.
 
-El código incluye el núcleo independiente de Revit, las ventanas WPF, las pruebas, el ejemplo `configs/Cambio-CSRT.json` y los scripts de compilación, instalación y generación de MSI. Las DLL generadas, instaladores e informes locales se excluyen del control de versiones.
+**Limpiar etiquetas** permite combinar reglas para puertas, barandas, habitaciones y demás categorías de etiquetas de Revit en la vista activa. La vista previa permite localizar cada etiqueta y revisar los motivos antes de confirmar el borrado. Las reglas se pueden compartir mediante JSON. [Ejemplo de limpieza](configs/Limpieza-Etiquetas.json)
+
+El código incluye el núcleo independiente de Revit, las ventanas WPF, las pruebas, los ejemplos de configuración y los scripts de compilación, instalación y generación de MSI. Las DLL generadas, instaladores e informes locales se excluyen del control de versiones.
 
 Para verificar las ventanas nuevas y el respaldo de membretes sin abrir Revit:
 
@@ -27,7 +30,7 @@ Esta comprobación usa las ventanas reales con datos simulados y no modifica mod
 
 La herramienta **Kebimsky → Planos → Cambiar membrete** conserva las casillas Sí/No de Conjunto y Datos al cambiar la familia/tipo de un membrete. Consulte [MEMBRETES.md](MEMBRETES.md).
 
-La ampliación del panel **Elementos** incorpora **Cambiar familia / tipo** mediante reglas con configuración JSON importable/exportable y **Limpiar etiquetas ?** de habitaciones en la vista activa. Consulte [ELEMENTOS.md](ELEMENTOS.md) y la [configuración de ejemplo CSRT](configs/Cambio-CSRT.json). Estos dos botones son adicionales a **Parámetros CSV**; las entregas históricas descritas más abajo no incluyen esta ampliación.
+La guía del panel **Elementos** describe la selección, el cambio de tipo y la limpieza de etiquetas. [Guía de Elementos](ELEMENTOS.md) · [Ejemplo CSRT](configs/Cambio-CSRT.json)
 
 Complemento con configuraciones para **Revit 2023, 2025 y 2027**, generado con **Nice3point.Revit.Templates 6.3.2**. Su primera herramienta, **Parámetros CSV**, exporta parámetros a CSV UTF-8, permite revisar cambios antes de importarlos y guarda configuraciones reutilizables en JSON. Kebimsky es el nombre de la colección para incorporar otras utilidades de Revit. No utiliza Excel, Office ni automatización de hojas de cálculo.
 
@@ -130,6 +133,19 @@ Los archivos se guardan en `artifacts/installers`, con un inventario JSON que re
 La entrega Kebimsky `0.1.0-preview.9` para Revit 2025 incluye el MSI `artifacts/installers/Kebimsky-0.1.0-preview.9-Revit2025-SingleUser.msi` y el ZIP `artifacts/packages/Kebimsky-0.1.0-preview.9-Revit2025.zip`. El paquete contiene la DLL y sus dependencias en `payload`. Las entregas históricas `RevitCsvBridge` `0.1.0-preview.8` se generaron para Revit 2025 y 2027.0.1 o posterior. Consulte `TESTING.md` para el estado de las comprobaciones.
 
 Los scripts admiten 2023, 2025 y 2027. `BuildPackage.ps1 -RevitVersion <año>` genera un paquete para cada año, con 2023 como valor predeterminado. Las entregas se llaman `Kebimsky-<versión>` y, para 2025 y 2027, incluyen `-Revit2025` o `-Revit2027` antes de `.zip` o `-SingleUser.msi`. El MSI y `Install.ps1` toman el año de `package.json` y registran el complemento en `%APPDATA%\Autodesk\Revit\Addins\<año>`. Los paquetes incluyen `Kebimsky.dll`, `Kebimsky.addin` y, para 2025/2027, `Kebimsky.deps.json`.
+
+### MSI combinado para Revit 2023 y 2025
+
+Abra `Kebimsky-0.1.0-preview.23-Revit2023-2025-SingleUser.msi` con ambas sesiones de Revit cerradas. Una sola instalación por usuario registra el complemento en `%APPDATA%\Autodesk\Revit\Addins\2023` y `%APPDATA%\Autodesk\Revit\Addins\2025`, con las dependencias de cada año.
+
+El MSI combinado actualiza los MSI individuales de Kebimsky de ambos años hasta su versión numérica. Si está registrada la suite anterior que incluye **Ocultar niveles vinculados**, Windows Installer impide que los dos paquetes administren los mismos manifiestos. Use el MSI combinado para futuras actualizaciones de esta instalación.
+
+Para generarlo desde los dos paquetes de la misma entrega:
+
+```powershell
+& .\scripts\BuildMsi.ps1 -PackageRoot .\artifacts\packages\Kebimsky-0.1.0-preview.23 `
+    -Revit2025PackageRoot .\artifacts\packages\Kebimsky-0.1.0-preview.23-Revit2025 -MsiVersion 0.1.23
+```
 
 ### MSI para el usuario actual
 

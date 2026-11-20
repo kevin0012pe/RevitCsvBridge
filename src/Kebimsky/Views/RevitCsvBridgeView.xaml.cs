@@ -1,3 +1,4 @@
+using System.Windows;
 using Kebimsky.ViewModels;
 
 namespace Kebimsky.Views;
@@ -13,7 +14,10 @@ public sealed partial class RevitCsvBridgeView
     /// <param name="viewModel">The view model associated with the window.</param>
     public RevitCsvBridgeView(RevitCsvBridgeViewModel viewModel)
     {
+        WpfWindowResources.Initialize(this, InitializeComponent, "views/revitcsvbridgeview.xaml");
+        // Register these keys with the view model types from this assembly's load context.
+        Resources.Add(new DataTemplateKey(typeof(GroupEditor)), Resources["GroupEditorTemplate"]);
+        Resources.Add(new DataTemplateKey(typeof(ConditionEditor)), Resources["ConditionEditorTemplate"]);
         DataContext = viewModel;
-        InitializeComponent();
     }
 }

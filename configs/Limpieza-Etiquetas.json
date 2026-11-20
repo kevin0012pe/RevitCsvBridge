@@ -1,0 +1,22 @@
+{
+  "Format": "kebimsky.tag-cleanup-rules",
+  "Version": 1,
+  "Rules": [
+    {
+      "CategoryId": -2000460,
+      "Family": "",
+      "Type": "",
+      "OnlyQuestionMarks": true,
+      "ContainsQuestionMark": false,
+      "Orphaned": true
+    },
+    {
+      "CategoryId": -2000133,
+      "Family": "",
+      "Type": "",
+      "OnlyQuestionMarks": false,
+      "ContainsQuestionMark": false,
+      "Orphaned": true
+    }
+  ]
+}

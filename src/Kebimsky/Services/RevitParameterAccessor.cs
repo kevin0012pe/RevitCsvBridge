@@ -18,7 +18,8 @@ namespace Kebimsky.Services
         internal RevitParameterAccessor(Document document) { _document = document; }
 
         internal List<ParameterValue> ReadAll(Element owner, ParameterScope scope,
-            IReadOnlyDictionary<string, ParameterDefinition>? exportedDefinitions = null)
+            IReadOnlyDictionary<string, ParameterDefinition>? exportedDefinitions = null,
+            ISet<string>? includedIdentities = null)
         {
             var result = new List<ParameterValue>();
             var identities = new HashSet<string>(StringComparer.Ordinal);
@@ -28,6 +29,7 @@ namespace Kebimsky.Services
                 var key = GetKey(owner, parameter);
                 if (key == null) continue; // A parameter without a persistent identity cannot be round-tripped.
                 var identity = scope + ":" + key;
+                if (includedIdentities != null && !includedIdentities.Contains(identity)) continue;
                 ParameterDefinition? exportedDefinition = null;
                 exportedDefinitions?.TryGetValue(identity, out exportedDefinition);
                 var value = Read(owner, parameter, scope, exportedDefinition);

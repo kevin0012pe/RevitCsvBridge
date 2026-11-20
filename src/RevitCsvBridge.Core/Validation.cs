@@ -26,7 +26,7 @@ namespace RevitCsvBridge.Core
             Require(value == "," || value == ";" || value == "\t", "El separador debe ser coma, punto y coma o tabulación.");
             return value[0];
         }
-        internal static void Definition(ParameterDefinition p)
+        internal static void Definition(ParameterDefinition p, bool permitTaggedParameters = false)
         {
             Require(p != null, "Falta la definición del parámetro.");
             Text(p.Key, "Identificador del parámetro");
@@ -35,25 +35,28 @@ namespace RevitCsvBridge.Core
             Text(p.SpecId, "Especificación", 4096, true);
             Text(p.UnitId, "Unidad", 4096, true);
             Text(p.UnitLabel, "Etiqueta de unidad", 4096, true);
+            string key = permitTaggedParameters && p.Key.StartsWith(FilterEngine.TaggedParameterPrefix, StringComparison.Ordinal)
+                ? p.Key.Substring(FilterEngine.TaggedParameterPrefix.Length)
+                : p.Key;
             bool valid = false;
-            if (p.Key.StartsWith("builtin:", StringComparison.Ordinal))
+            if (key.StartsWith("builtin:", StringComparison.Ordinal))
             {
                 long id;
-                valid = long.TryParse(p.Key.Substring(8), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out id) && id < 0;
+                valid = long.TryParse(key.Substring(8), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out id) && id < 0;
             }
-            else if (p.Key.StartsWith("shared:", StringComparison.Ordinal))
+            else if (key.StartsWith("shared:", StringComparison.Ordinal))
             {
                 Guid guid;
-                valid = Guid.TryParseExact(p.Key.Substring(7), "D", out guid) && guid != Guid.Empty;
+                valid = Guid.TryParseExact(key.Substring(7), "D", out guid) && guid != Guid.Empty;
             }
-            else if (p.Key.StartsWith("project:", StringComparison.Ordinal)) valid = !string.IsNullOrWhiteSpace(p.Key.Substring(8));
-            else if (p.Key.StartsWith("family:", StringComparison.Ordinal))
+            else if (key.StartsWith("project:", StringComparison.Ordinal)) valid = !string.IsNullOrWhiteSpace(key.Substring(8));
+            else if (key.StartsWith("family:", StringComparison.Ordinal))
             {
-                var parts = p.Key.Substring(7).Split(':');
+                var parts = key.Substring(7).Split(':');
                 long id;
                 valid = parts.Length == 2 && !string.IsNullOrWhiteSpace(parts[0]) && long.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out id);
             }
-            else valid = new[] { "$id", "$uniqueId", "$family", "$type", "$category" }.Contains(p.Key) && p.Scope == ParameterScope.Instance;
+            else valid = new[] { "$id", "$uniqueId", "$family", "$type", "$category" }.Contains(key) && p.Scope == ParameterScope.Instance;
             Require(valid, "Identificador de parámetro no válido: " + p.Key);
         }
         internal static void Columns(List<ExportColumn> columns)
