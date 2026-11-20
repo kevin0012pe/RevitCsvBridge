@@ -69,6 +69,15 @@ public class Application : ExternalApplication
             ?? Application.CreateRibbonPanel(tabName, "Planos");
         AddElementButton<Kebimsky.TitleBlocks.Commands.ChangeTitleBlockCommand>(sheetsPanel, "Cambiar\nmembrete",
             "Cambiar el membrete conservando las casillas Sí/No de Conjunto y Datos, con respaldo y verificación.", false);
+
+        var roomsPanel = Application.GetRibbonPanels(tabName).FirstOrDefault(item => item.Name == "Habitaciones")
+            ?? Application.CreateRibbonPanel(tabName, "Habitaciones");
+        AddElementButton<CreateFloorsFromRoomsCommand>(roomsPanel, "Pisos desde\nrooms",
+            "Crear pisos no estructurales, a desfase 0, en los rooms del nivel de la planta activa según un CSV.",
+            false, FloorIcon());
+        AddElementButton<CreateCeilingsFromRoomsCommand>(roomsPanel, "Cielo raso\ndesde rooms",
+            "Crear falso cielo raso por la cara interior del muro, a la altura del CSV, en los rooms del nivel de la planta activa.",
+            false, CeilingIcon());
     }
 
     private static void AddElementButton<T>(RibbonPanel panel, string text, string description, bool cleanup, DrawingImage? icon = null)
@@ -114,6 +123,40 @@ public class Application : ExternalApplication
             {
                 context.DrawGeometry(null, pen, Geometry.Parse("M 7,11 L 25,11 M 20,6 L 25,11 L 20,16 M 25,22 L 7,22 M 12,17 L 7,22 L 12,27"));
             }
+        }
+        var image = new DrawingImage(drawing);
+        image.Freeze();
+        return image;
+    }
+
+    private static DrawingImage FloorIcon()
+    {
+        var drawing = new DrawingGroup();
+        using (var context = drawing.Open())
+        {
+            context.DrawRoundedRectangle(new SolidColorBrush(System.Windows.Media.Color.FromRgb(23, 108, 154)),
+                null, new Rect(1, 1, 30, 30), 6, 6);
+            var pen = new Pen(Brushes.White, 1.6);
+            context.DrawRectangle(null, pen, new Rect(7, 9, 18, 13));
+            context.DrawLine(pen, new System.Windows.Point(7, 15), new System.Windows.Point(25, 15));
+        }
+        var image = new DrawingImage(drawing);
+        image.Freeze();
+        return image;
+    }
+
+    private static DrawingImage CeilingIcon()
+    {
+        var drawing = new DrawingGroup();
+        using (var context = drawing.Open())
+        {
+            context.DrawRoundedRectangle(new SolidColorBrush(System.Windows.Media.Color.FromRgb(23, 108, 154)),
+                null, new Rect(1, 1, 30, 30), 6, 6);
+            var pen = new Pen(Brushes.White, 1.8);
+            context.DrawLine(pen, new System.Windows.Point(7, 10), new System.Windows.Point(25, 10));
+            context.DrawLine(pen, new System.Windows.Point(10, 10), new System.Windows.Point(10, 16));
+            context.DrawLine(pen, new System.Windows.Point(22, 10), new System.Windows.Point(22, 16));
+            context.DrawRectangle(null, pen, new Rect(8, 16, 16, 6));
         }
         var image = new DrawingImage(drawing);
         image.Freeze();

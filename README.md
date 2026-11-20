@@ -11,6 +11,22 @@ Herramientas de `Kebimsky.dll`
 | Elementos | Cambiar familia / tipo por categoría, ventana no modal y resultados filtrados | [ELEMENTOS.md](ELEMENTOS.md) |
 | Elementos | Limpiar etiquetas con interrogantes o huérfanas mediante reglas por categoría | [ELEMENTOS.md](ELEMENTOS.md#limpiar-etiquetas) |
 | Planos | Cambiar membrete conservando casillas de Conjunto y Datos | [MEMBRETES.md](MEMBRETES.md) |
+| Habitaciones | Pisos desde rooms | [docs/pisos-y-cielos.md](docs/pisos-y-cielos.md) |
+| Habitaciones | Falso cielo raso desde rooms | [docs/pisos-y-cielos.md](docs/pisos-y-cielos.md) |
+
+## Pisos y falso cielo raso desde rooms
+
+**Kebimsky → Habitaciones** crea pisos no estructurales o falso cielo raso en los rooms del nivel de la planta activa, a partir de un CSV. El uso, el CSV de ejemplo, la llamada sin interfaz y la instalación manual están en [docs/pisos-y-cielos.md](docs/pisos-y-cielos.md).
+
+Requisitos para compilar en Windows: SDK de .NET 10 y la API de Revit 2023 (y 2025 si va a armar el MSI de los dos años). Las DLL de Autodesk no se copian al repositorio. WiX llega por NuGet; no hay que instalarlo aparte.
+
+```powershell
+dotnet build src/Kebimsky/Kebimsky.csproj -c Release.R23 -p:DeployAddin=false -p:RestoreLockedMode=true
+dotnet build src/Kebimsky/Kebimsky.csproj -c Release.R25 -p:DeployAddin=false -p:RestoreLockedMode=true
+dotnet build installer/wix/Kebimsky.PerUser.wixproj -c Release -p:KebimskyMsiVersion=0.1.24.0
+```
+
+La DLL de 2023 queda en `src/Kebimsky/bin/Release.R23/`. El MSI por usuario queda en `installer/wix/bin/x64/Release/Kebimsky-PerUser.msi`. Instala `Kebimsky.addin` y la DLL (con sus dependencias) en `%APPDATA%\Autodesk\Revit\Addins\2023` y en `...\2025`, solo para el usuario actual. Cada entrega nueva tiene que subir `KebimskyMsiVersion`. No se sube el MSI ni ninguna DLL.
 
 Esta entrega se dirige a **Revit 2023 y 2025**. Cada año usa su propia DLL. El MSI combinado instala ambas ediciones de Kebimsky y también hay instaladores individuales por año. Consulte [TESTING.md](TESTING.md) para el estado de compilación, pruebas e instalación. La validación funcional de la ventana no modal y del cambio de etiquetas sobre un modelo real sigue pendiente. Se conservan las configuraciones de 2027 en el proyecto, pero esta ampliación no se valida para ese año.
 

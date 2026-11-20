@@ -1,5 +1,13 @@
 # Comprobaciones de Kebimsky y entregas anteriores
 
+## Pisos y falso cielo raso — rama cursor/pisos-desde-rooms-3b40
+
+- Núcleo: 78/78 pruebas en `net8.0` y 78/78 en `net10.0`, incluidas 12 del CSV compartido (separador, BOM, coma decimal, columnas extra, conflictos independientes, reporte y UTF-8 inválido). No se ejecutó `net48` en este entorno: no hay runtime de .NET Framework.
+- `Release.R25` compiló con cero errores y cero advertencias contra las referencias NuGet `Nice3point.Revit.Api.RevitAPI` y `RevitAPIUI` 2025.1.0, pasadas con `-p:RevitInstallPath`. El proyecto sigue usando la ruta de instalación de Revit; no se cambió el csproj.
+- `Release.R23` no terminó aquí. El compilador XAML de WPF falla en Linux (`MC1000`, no encuentra `netstandard`) antes de cerrar el ensamblado. Las firmas usadas (`Floor.Create`, `Ceiling.Create`, `CurveLoop.NumberOfCurves`, `GetSpatialElementBoundaryLocation` y los parámetros de desfase y área) están en la referencia 2023.1.90. Falta la compilación en Windows.
+- El `.wixproj` restaura WiX 5.0.2 y escribe los componentes con GUID estable y clave HKCU. `wix.exe` avisa que solo soporta Windows y luego rechaza los nombres de carpeta (`WIX0389`). No se generó el MSI. Hay que compilarlo en la PC de Kevin y probar instalación, actualización y desinstalación por usuario.
+- No se abrió Revit. Pisos y falso cielo raso quedan sin prueba sobre un modelo.
+
 ## Selector ampliado — 0.1.0-preview.23
 
 - Pasaron las 66 pruebas del núcleo en .NET Framework 4.8 y .NET 8 y las comprobaciones WPF para Revit 2023 y 2025. Las pruebas cubren grupos de inclusión, exclusión y desactivación, vista previa con recuento de elementos únicos, selección a partir de un ejemplo, operaciones sobre la selección y reasignación al importar JSON.
