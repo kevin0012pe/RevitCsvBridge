@@ -1,0 +1,70 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Kebimsky Tools para Revit 2023 y 2025"
+           Manufacturer="Kebimsky Tools"
+           Version="$(var.MsiVersion)"
+           UpgradeCode="6E7EBE17-9CAF-4C9D-B8D0-66CB061518EE"
+           Scope="perUser"
+           Language="3082"
+           Codepage="65001">
+    <SummaryInformation Description="Kebimsky para el usuario actual, Revit 2023 y 2025." />
+    <MajorUpgrade DowngradeErrorMessage="Ya hay una versión más reciente de Kebimsky instalada para este usuario." Schedule="afterInstallInitialize" />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="DisableShutdown" />
+    <Property Id="REBOOT" Value="ReallySuppress" />
+    <Property Id="ARPCOMMENTS" Value="Instalación para el usuario actual. Cierre Revit antes de actualizar o desinstalar." />
+
+    <Launch Condition="NOT ALLUSERS" Message="Este instalador es solo para el usuario actual y no pide permisos de administrador." />
+
+    <!-- Quita instalaciones por año anteriores para no dejar dos Kebimsky del mismo usuario. -->
+    <Upgrade Id="8AB449E1-4419-4E66-9E35-CC586C404709">
+      <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" Maximum="$(var.MsiVersion)" IncludeMaximum="yes" Property="KEBIMSKY2023OLD" />
+      <UpgradeVersion Minimum="$(var.MsiVersion)" IncludeMinimum="no" OnlyDetect="yes" Property="KEBIMSKY2023NEW" />
+    </Upgrade>
+    <Launch Condition="NOT KEBIMSKY2023NEW" Message="Hay una versión más reciente de Kebimsky para Revit 2023." />
+    <Upgrade Id="4B041202-B4A0-46C0-9D7D-0B799FBB1305">
+      <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" Maximum="$(var.MsiVersion)" IncludeMaximum="yes" Property="KEBIMSKY2025OLD" />
+      <UpgradeVersion Minimum="$(var.MsiVersion)" IncludeMinimum="no" OnlyDetect="yes" Property="KEBIMSKY2025NEW" />
+    </Upgrade>
+    <Launch Condition="NOT KEBIMSKY2025NEW" Message="Hay una versión más reciente de Kebimsky para Revit 2025." />
+    <Upgrade Id="A09D5595-B2E4-4BE1-ABBE-5EC32C2DDD2B">
+      <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" OnlyDetect="yes" Property="KEBIMSKYOLDSUITE" />
+    </Upgrade>
+    <Launch Condition="NOT KEBIMSKYOLDSUITE" Message="Está instalada la suite anterior de Kebimsky con Ocultar niveles vinculados. Este MSI no puede compartir sus manifiestos." />
+
+    <StandardDirectory Id="AppDataFolder">
+      <Directory Id="AutodeskFolder" Name="Autodesk">
+        <Directory Id="RevitFolder" Name="Revit">
+          <Directory Id="AddinsFolder" Name="Addins">
+            <Directory Id="Addins2023" Name="2023">
+              <Directory Id="Bin2023" Name="Kebimsky" />
+            </Directory>
+            <Directory Id="Addins2025" Name="2025">
+              <Directory Id="Bin2025" Name="Kebimsky" />
+            </Directory>
+          </Directory>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="Kebimsky para Revit 2023 y 2025" AllowAbsent="no" AllowAdvertise="no" Level="1">
+      <ComponentGroupRef Id="Addin2023" />
+      <ComponentGroupRef Id="Payload2023" />
+      <ComponentGroupRef Id="Addin2025" />
+      <ComponentGroupRef Id="Payload2025" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="Addin2023" Directory="Addins2023">
+      <Component Id="CmpAddin2023" Guid="C4A1E2B7-6F0D-4C8A-9E11-2B7D4A91F0C3">
+        <File Id="FileAddin2023" Source="../../src/Kebimsky/Kebimsky.addin" />
+        <RegistryValue Root="HKCU" Key="Software\Kebimsky\Installer\PerUser\2023" Name="Kebimsky.addin" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+    <ComponentGroup Id="Addin2025" Directory="Addins2025">
+      <Component Id="CmpAddin2025" Guid="D8E3F1A2-4B56-4E70-8C19-6A2F0D73B841">
+        <File Id="FileAddin2025" Source="../../src/Kebimsky/Kebimsky.addin" />
+        <RegistryValue Root="HKCU" Key="Software\Kebimsky\Installer\PerUser\2025" Name="Kebimsky.addin" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

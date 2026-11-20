@@ -1,0 +1,128 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <UsingTask TaskName="StampGuids" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Prefix Required="true" />
+      <Stamped ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Using Namespace="System.Security.Cryptography" />
+      <Using Namespace="System.Text" />
+      <Using Namespace="Microsoft.Build.Framework" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var stamped = new List<ITaskItem>();
+        foreach (ITaskItem file in Files)
+        {
+          string leaf = file.GetMetadata("Filename") + file.GetMetadata("Extension");
+          using (var sha = SHA256.Create())
+          {
+            byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes("6E7EBE17-9CAF-4C9D-B8D0-66CB061518EE:" + Prefix + ":" + leaf));
+            hash[7] = (byte)((hash[7] & 0x0F) | 0x40);
+            hash[8] = (byte)((hash[8] & 0x3F) | 0x80);
+            var bytes = new byte[16];
+            Array.Copy(hash, bytes, 16);
+            file.SetMetadata("ComponentGuid", new Guid(bytes).ToString("D").ToUpperInvariant());
+          }
+          var id = new StringBuilder(Prefix);
+          foreach (char c in leaf)
+            id.Append(char.IsLetterOrDigit(c) ? c : '_');
+          file.SetMetadata("ComponentId", id.ToString());
+          stamped.Add(file);
+        }
+        Stamped = stamped.ToArray();
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <UsingTask TaskName="WritePayloadFragment" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Year2023 ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Year2025 ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <OutputFile Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text" />
+      <Using Namespace="Microsoft.Build.Framework" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var xml = new StringBuilder();
+        xml.AppendLine("<?xml version=\"1.0\" encoding=\"utf-8\"?>");
+        xml.AppendLine("<Wix xmlns=\"http://wixtoolset.org/schemas/v4/wxs\">");
+        xml.AppendLine("  <Fragment>");
+        AppendGroup(xml, "Payload2023", "Bin2023", "2023", Year2023);
+        AppendGroup(xml, "Payload2025", "Bin2025", "2025", Year2025);
+        xml.AppendLine("  </Fragment>");
+        xml.AppendLine("</Wix>");
+        Directory.CreateDirectory(Path.GetDirectoryName(OutputFile));
+        File.WriteAllText(OutputFile, xml.ToString(), new UTF8Encoding(false));
+
+        void AppendGroup(StringBuilder target, string groupId, string directoryId, string year, ITaskItem[] files)
+        {
+          target.AppendLine("    <ComponentGroup Id=\"" + groupId + "\">");
+          foreach (ITaskItem file in files)
+          {
+            string source = file.GetMetadata("FullPath").Replace("&", "&amp;").Replace("\"", "&quot;");
+            target.Append("      <Component Id=\"").Append(file.GetMetadata("ComponentId"));
+            target.Append("\" Guid=\"").Append(file.GetMetadata("ComponentGuid"));
+            target.Append("\" Directory=\"").Append(directoryId).Append("\">");
+            target.Append("<File Source=\"").Append(source).Append("\" />");
+            target.Append("<RegistryValue Root=\"HKCU\" Key=\"Software\\Kebimsky\\Installer\\PerUser\\").Append(year);
+            target.Append("\" Name=\"").Append(file.GetMetadata("Filename")).Append(file.GetMetadata("Extension"));
+            target.Append("\" Type=\"integer\" Value=\"1\" KeyPath=\"yes\" /></Component>");
+            target.AppendLine();
+          }
+          target.AppendLine("    </ComponentGroup>");
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <PropertyGroup>
+    <OutputName>Kebimsky-PerUser</OutputName>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <KebimskyMsiVersion Condition="'$(KebimskyMsiVersion)' == ''">0.1.24.0</KebimskyMsiVersion>
+    <R23Bin Condition="'$(R23Bin)' == ''">$(MSBuildThisFileDirectory)..\..\src\Kebimsky\bin\Release.R23\</R23Bin>
+    <R25Bin Condition="'$(R25Bin)' == ''">$(MSBuildThisFileDirectory)..\..\src\Kebimsky\bin\Release.R25\</R25Bin>
+    <PayloadWxs>$(MSBuildThisFileDirectory)obj\$(Configuration)\Payload.wxs</PayloadWxs>
+    <StageRoot>$(MSBuildThisFileDirectory)obj\$(Configuration)\payload\</StageRoot>
+    <DefineConstants>$(DefineConstants);MsiVersion=$(KebimskyMsiVersion)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="$(MSBuildThisFileDirectory)obj\**\*.wxs" />
+    <Compile Include="$(PayloadWxs)" />
+  </ItemGroup>
+
+  <!-- Copia la salida ya compilada y escribe los componentes. No redistribuye la API de Revit. -->
+  <Target Name="StageKebimskyPayload" BeforeTargets="CoreCompile">
+    <Error Condition="!Exists('$(R23Bin)Kebimsky.dll')" Text="No está $(R23Bin)Kebimsky.dll. Compile antes: dotnet build src/Kebimsky/Kebimsky.csproj -c Release.R23 -p:DeployAddin=false" />
+    <Error Condition="!Exists('$(R25Bin)Kebimsky.dll')" Text="No está $(R25Bin)Kebimsky.dll. Compile antes: dotnet build src/Kebimsky/Kebimsky.csproj -c Release.R25 -p:DeployAddin=false" />
+    <Error Condition="!Exists('$(R25Bin)Kebimsky.deps.json')" Text="La salida de Revit 2025 debe incluir Kebimsky.deps.json junto a Kebimsky.dll." />
+
+    <ItemGroup>
+      <_R23Files Include="$(R23Bin)*.dll" Exclude="$(R23Bin)RevitAPI.dll;$(R23Bin)RevitAPIUI.dll;$(R23Bin)Nice3point.Revit.Extensions.dll" />
+      <_R23Files Include="$(R23Bin)*.json" />
+      <_R25Files Include="$(R25Bin)*.dll" Exclude="$(R25Bin)RevitAPI.dll;$(R25Bin)RevitAPIUI.dll;$(R25Bin)Nice3point.Revit.Extensions.dll" />
+      <_R25Files Include="$(R25Bin)*.json" />
+    </ItemGroup>
+    <RemoveDir Directories="$(StageRoot)" />
+    <MakeDir Directories="$(StageRoot)2023;$(StageRoot)2025;$(MSBuildThisFileDirectory)obj\$(Configuration)" />
+    <Copy SourceFiles="@(_R23Files)" DestinationFolder="$(StageRoot)2023\" />
+    <Copy SourceFiles="@(_R25Files)" DestinationFolder="$(StageRoot)2025\" />
+    <ItemGroup>
+      <_Staged2023 Include="$(StageRoot)2023\*.*" />
+      <_Staged2025 Include="$(StageRoot)2025\*.*" />
+    </ItemGroup>
+    <StampGuids Files="@(_Staged2023)" Prefix="F23">
+      <Output TaskParameter="Stamped" ItemName="_Ready2023" />
+    </StampGuids>
+    <StampGuids Files="@(_Staged2025)" Prefix="F25">
+      <Output TaskParameter="Stamped" ItemName="_Ready2025" />
+    </StampGuids>
+    <WritePayloadFragment Year2023="@(_Ready2023)" Year2025="@(_Ready2025)" OutputFile="$(PayloadWxs)" />
+  </Target>
+</Project>
