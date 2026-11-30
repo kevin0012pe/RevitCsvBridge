@@ -35,6 +35,8 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     private bool _onlyHostFilterParameters;
     private bool _clearEmptyText;
     private bool _validateModelChanges = true;
+    private bool _acceptRevitWarnings;
+    private IReadOnlyList<string> _acceptedWarnings = Array.Empty<string>();
     private string _search = "";
     private string _presetName = "Nuevo preset";
     private string _presetId = Guid.NewGuid().ToString("D");
@@ -97,6 +99,8 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     public string Delimiter { get => _delimiter; set { if (SetProperty(ref _delimiter, value ?? ",")) InvalidateExportPreview(); } }
     public bool ClearEmptyText { get => _clearEmptyText; set { if (SetProperty(ref _clearEmptyText, value)) InvalidateImport("Cambió la política de celdas vacías. Genere nuevamente la vista previa."); } }
     public bool ValidateModelChanges { get => _validateModelChanges; set { if (SetProperty(ref _validateModelChanges, value)) InvalidateImport("Cambió la validación desde la exportación. Genere nuevamente la vista previa."); } }
+    /// <summary>Apply-time option only; the preview is unchanged, so toggling it does not invalidate the plan.</summary>
+    public bool AcceptRevitWarnings { get => _acceptRevitWarnings; set => SetProperty(ref _acceptRevitWarnings, value); }
     public bool CatalogReady { get => _catalogReady; private set { if (SetProperty(ref _catalogReady, value)) RefreshCommands(); } }
     public bool OnlyHostFilterParameters
     {
@@ -457,7 +461,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     }
     private void InvalidateImport(string message)
     {
-        _plan = null; Changes = Array.Empty<ParameterChange>(); Issues = Array.Empty<ImportIssue>();
+        _plan = null; Changes = Array.Empty<ParameterChange>(); Issues = Array.Empty<ImportIssue>(); _acceptedWarnings = Array.Empty<string>();
         _reportStatus = "Sin previsualizar"; ImportSummary = message; RefreshCommands();
     }
     private void PreviewImport()
@@ -497,12 +501,19 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         int maxImpact = plan.Changes.Where(c => c.Parameter.Scope == ParameterScope.Type).Select(c => c.AffectedInstances).DefaultIfEmpty(0).Max();
         string typeMessage = typeChanges == 0 ? "" : $"\nIncluye {typeChanges} parámetros de tipo; el tipo de mayor alcance afecta a {maxImpact} instancias. Las instancias fuera del CSV también pueden verse afectadas.";
         string validationMessage = ValidateModelChanges ? "" : "\nLa validación desde la exportación está desactivada. Se reemplazarán los valores actuales por los propuestos en la vista previa.";
-        if (!Confirm($"Se aplicarán {plan.Changes.Count} cambios en una única transacción.{typeMessage}{validationMessage}\n\nSe comprobará que el modelo no haya cambiado desde esta vista previa. Si hay un conflicto, se revertirá la operación. ¿Aplicar?")) return;
+        string warningMessage = AcceptRevitWarnings
+            ? "\nSe aceptarán los avisos nuevos de Revit (por ejemplo, Marcas duplicadas) y se listarán en el informe. Los errores siguen cancelando toda la importación."
+            : "\nCualquier aviso nuevo de Revit cancelará toda la importación.";
+        if (!Confirm($"Se aplicarán {plan.Changes.Count} cambios en una única transacción.{typeMessage}{validationMessage}{warningMessage}\n\nSe comprobará que el modelo no haya cambiado desde esta vista previa. Si hay un conflicto, se revertirá la operación. ¿Aplicar?")) return;
         try
         {
+            plan.AcceptWarnings = AcceptRevitWarnings;
             int applied = _gateway.Apply(plan);
+            _acceptedWarnings = plan.AcceptedWarnings ?? new List<string>();
             _reportStatus = "Aplicado";
-            ImportSummary = $"Importación completada: {applied} cambios aplicados en una transacción. Genere una nueva exportación para el siguiente ciclo.";
+            ImportSummary = $"Importación completada: {applied} cambios aplicados en una transacción." +
+                (_acceptedWarnings.Count == 0 ? "" : $" Se aceptaron {_acceptedWarnings.Count} avisos de Revit; guarde el informe para revisarlos.") +
+                " Genere una nueva exportación para el siguiente ciclo.";
             CatalogReady = false; _snapshots = null; InvalidateExportPreview();
             Status = "El modelo cambió. Analice nuevamente las categorías antes de exportar.";
         }
@@ -521,7 +532,8 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         var rows = new List<IEnumerable<string>> { new[] { "Estado", "Fila", "Elemento", "Columna", "Ambito", "Anterior", "Nuevo", "InstanciasAfectadas", "Mensaje" } };
         foreach (var change in Changes) rows.Add(new[] { _reportStatus, "", change.ElementId, change.Header, change.Parameter.Scope.ToString(), change.OldValue, change.NewValue, change.AffectedInstances.ToString(CultureInfo.InvariantCulture), "" });
         foreach (var issue in Issues) rows.Add(new[] { "Error; no aplicado", issue.Row.ToString(CultureInfo.InvariantCulture), issue.ElementId, issue.Column, "", "", "", "", issue.Message });
-        if (Changes.Count == 0 && Issues.Count == 0) rows.Add(new[] { _reportStatus, "", "", "", "", "", "", "", ImportSummary });
+        foreach (var warning in _acceptedWarnings) rows.Add(new[] { "Aviso de Revit aceptado", "", "", "", "", "", "", "", warning });
+        if (Changes.Count == 0 && Issues.Count == 0 && _acceptedWarnings.Count == 0) rows.Add(new[] { _reportStatus, "", "", "", "", "", "", "", ImportSummary });
         File.WriteAllText(dialog.FileName, CsvCodec.Write(rows, ','), new UTF8Encoding(true));
         Status = "Informe guardado: " + dialog.FileName;
     }

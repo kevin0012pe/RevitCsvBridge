@@ -273,7 +273,8 @@ namespace Kebimsky.Services
                 assignments.Add(assignment);
             }
 
-            var failures = new RejectImportFailures();
+            plan.AcceptedWarnings = new List<string>();
+            var failures = new ImportFailures(plan.AcceptWarnings);
             using var group = new TransactionGroup(_document, "Importar parámetros CSV");
             if (group.Start() != TransactionStatus.Started)
                 throw new InvalidOperationException("Revit no pudo iniciar el grupo de importación.");
@@ -318,6 +319,8 @@ namespace Kebimsky.Services
                     }
                     if (group.Assimilate() != TransactionStatus.Committed)
                         throw new InvalidOperationException("Revit no confirmó el grupo de importación. Revise el estado del documento.");
+                    // The preprocessor can run more than once per commit; report each warning once.
+                    plan.AcceptedWarnings = failures.AcceptedWarnings.Distinct(StringComparer.Ordinal).ToList();
                     return assignments.Count;
                 }
                 catch (Exception error)
@@ -487,16 +490,39 @@ namespace Kebimsky.Services
             internal object Value = null!;
         }
 
-        private sealed class RejectImportFailures : IFailuresPreprocessor
+        private sealed class ImportFailures : IFailuresPreprocessor
         {
+            private readonly bool _acceptWarnings;
             internal readonly List<string> Messages = new List<string>();
+            internal readonly List<string> AcceptedWarnings = new List<string>();
+
+            internal ImportFailures(bool acceptWarnings) { _acceptWarnings = acceptWarnings; }
+
             public FailureProcessingResult PreprocessFailures(FailuresAccessor failuresAccessor)
             {
-                var failures = failuresAccessor.GetFailureMessages();
-                foreach (var failure in failures)
-                    Messages.Add(failure.GetSeverity() + ": " + failure.GetDescriptionText());
-                // The first release declines all new warnings as well as errors. Never auto-resolve or delete elements.
-                return failures.Count == 0 ? FailureProcessingResult.Continue : FailureProcessingResult.ProceedWithRollBack;
+                bool reject = false;
+                foreach (var failure in failuresAccessor.GetFailureMessages())
+                {
+                    var text = Describe(failure);
+                    // Errors always roll back. Warnings are dismissed only when the user chose so; never resolve or delete elements.
+                    if (_acceptWarnings && failure.GetSeverity() == FailureSeverity.Warning)
+                    {
+                        failuresAccessor.DeleteWarning(failure);
+                        AcceptedWarnings.Add(text);
+                    }
+                    else
+                    {
+                        reject = true;
+                        Messages.Add(failure.GetSeverity() + ": " + text);
+                    }
+                }
+                return reject ? FailureProcessingResult.ProceedWithRollBack : FailureProcessingResult.Continue;
+            }
+
+            private static string Describe(FailureMessageAccessor failure)
+            {
+                var ids = failure.GetFailingElementIds().Select(id => ElementIds.GetValue(id).ToString(CultureInfo.InvariantCulture)).Take(20).ToList();
+                return failure.GetDescriptionText() + (ids.Count == 0 ? "" : " (ID: " + string.Join(", ", ids) + ")");
             }
         }
     }

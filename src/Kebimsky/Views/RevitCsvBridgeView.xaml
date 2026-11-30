@@ -207,6 +207,8 @@
                                       AutomationProperties.Name="Validar cambios desde la exportación"
                                       ToolTip="Activado: bloquea si el valor de Revit cambió desde la exportación. Desactivado: permite usar los valores del CSV y muestra el valor actual antes de aplicar."/>
                             <CheckBox Content="Vacíos: borrar texto editable" IsChecked="{Binding ClearEmptyText}" VerticalAlignment="Center" Margin="4,0,15,0" ToolTip="Desmarcado: conservar valores. Marcado: borrar solo parámetros de texto; un vacío nunca se convierte en cero."/>
+                            <CheckBox Content="Aceptar avisos de Revit" IsChecked="{Binding AcceptRevitWarnings}" VerticalAlignment="Center" Margin="0,0,15,0"
+                                      ToolTip="Desmarcado: cualquier aviso nuevo de Revit cancela la importación. Marcado: los avisos (por ejemplo, Marcas duplicadas) se aceptan y se listan en el informe. Los errores siempre cancelan toda la importación."/>
                             <Button Content="Actualizar vista previa" Command="{Binding PreviewImportCommand}"/>
                         </WrapPanel>
                         <TextBlock Margin="4,3,0,0" TextWrapping="Wrap" Foreground="#536C7C">

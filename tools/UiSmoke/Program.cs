@@ -59,6 +59,13 @@ internal static class Program
             Check(!vm.CanApply && vm.Changes.Count == 0, "Policy change invalidates preview");
             vm.PreviewImportCommand.Execute(null);
             Check(vm.CanApply, "Preview can be regenerated");
+            var warningsOption = Find<CheckBox>(content, checkbox =>
+                BindingOperations.GetBinding(checkbox, CheckBox.IsCheckedProperty)?.Path.Path == nameof(vm.AcceptRevitWarnings));
+            Check(warningsOption?.IsChecked == false && !vm.AcceptRevitWarnings, "Accept-warnings option is bound and disabled by default");
+            warningsOption!.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+            Check(vm.AcceptRevitWarnings && vm.CanApply && vm.Changes.Count == 1, "Accept-warnings option is apply-only and keeps the preview");
+            warningsOption.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+            Check(!vm.AcceptRevitWarnings && vm.CanApply, "Accept-warnings option can be cleared");
 
             // A value changed in Revit after export: the switch controls only this conflict check.
             var currentValue = gateway.Snapshot.Elements[0].Parameters.Single(p => p.Definition.Name == "Observaciones");

@@ -69,7 +69,9 @@ var tests = new (string Name, Action Run)[]
     ("Source export never resolves by name and rejects incompatible definitions", SourceDefinitions),
     ("Source filters preserve semantics and reject incompatible numeric units", SourceFilters),
     ("Source export validates identities and unavailable models", SourceIdentities),
-    ("Source export can be edited and imported only in its source model", SourceOriginImport)
+    ("Source export can be edited and imported only in its source model", SourceOriginImport),
+    ("Numbers use the shortest exact text and hide unit-conversion noise", CleanNumbers),
+    ("Readable numeric exports round trip without changes; edits keep typed precision", CleanNumberImport)
 };
 int failures = 0;
 foreach (var test in tests)
@@ -610,4 +612,34 @@ static void SourceOriginImport()
     var plan = ImportPlanner.Create(csv, export.Manifest, linked, EmptyCellPolicy.Keep); Clean(plan, 1);
     Check(plan.ModelKey == "linked-model" && plan.Changes[0].ElementUniqueId == "e1" && plan.Changes[0].NewValue == "Updated in source");
     Blocked(ImportPlanner.Create(csv, export.Manifest, f.Snapshot, EmptyCellPolicy.Keep));
+}
+static void CleanNumbers()
+{
+    Check(InvariantNumber.Format(0.1) == "0.1" && InvariantNumber.Format(0.30480000000000002) == "0.3048");
+    Check(InvariantNumber.Format(-0.0) == "0" && InvariantNumber.Format(2.5) == "2.5" && InvariantNumber.Format(1e300) == "1E+300");
+    var random = new Random(42);
+    for (int i = 0; i < 20000; i++)
+    {
+        double value = (random.NextDouble() - 0.5) * Math.Pow(10, random.Next(-12, 13));
+        Check(double.Parse(InvariantNumber.Format(value), System.Globalization.CultureInfo.InvariantCulture) == value, "Format must round trip exactly: " + value.ToString("R"));
+    }
+    Check(InvariantNumber.FormatDisplay(3000.0000000000005) == "3000" && InvariantNumber.FormatDisplay(2999.9999999999995) == "3000");
+    Check(InvariantNumber.FormatDisplay(0.1 + 0.2) == "0.3" && InvariantNumber.FormatDisplay(1234.56789) == "1234.56789");
+    Check(InvariantNumber.FormatDisplay(9.84251968503937 * 304.8) == "3000");
+    Throws<FormatException>(() => InvariantNumber.Format(double.NaN));
+    Throws<FormatException>(() => InvariantNumber.FormatDisplay(double.PositiveInfinity));
+}
+static void CleanNumberImport()
+{
+    // Adapter shape: exact internal raw value, readable converted export value.
+    var length = Def("Longitud", ValueKind.Number); length.SpecId = "length"; length.UnitId = "millimeters"; length.UnitLabel = "mm";
+    var value = Val(length, InvariantNumber.FormatDisplay(3000.0000000000005)); value.RawValue = "9.8425196850393704";
+    var f = Fixture(value);
+    Check(CsvCodec.Parse(f.Bundle.Csv, ',')[1][3] == "3000", "CSV shows the readable value");
+    Clean(Plan(f), 0); Clean(Plan(f, Edit(f.Bundle, "Longitud", "3000.000")), 0);
+    var plan = Plan(f, Edit(f.Bundle, "Longitud", "3000.1")); Clean(plan, 1);
+    Check(plan.Changes[0].OldValue == "3000" && plan.Changes[0].NewValue == "3000.1" && plan.Changes[0].ExpectedRawValue == "9.8425196850393704");
+    // Exports written by earlier versions (G17 text) still import without changes.
+    var legacy = Fixture(Val(Def("N", ValueKind.Number), "0.30480000000000002"));
+    Clean(Plan(legacy, Edit(legacy.Bundle, "N", "0.30480000000000002")), 0);
 }

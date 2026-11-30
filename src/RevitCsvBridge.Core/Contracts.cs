@@ -162,5 +162,9 @@ namespace RevitCsvBridge.Core
         public List<ImportIssue> Issues { get; set; } = new List<ImportIssue>();
         public int UnchangedCells { get; set; }
         public bool CanApply => Issues.Count == 0 && Changes.Count > 0;
+        /// <summary>Apply option: dismiss new Revit warnings (never errors) instead of rolling back.</summary>
+        public bool AcceptWarnings { get; set; }
+        /// <summary>Filled by the adapter after a successful apply with the warnings it dismissed.</summary>
+        public List<string> AcceptedWarnings { get; set; } = new List<string>();
     }
 }

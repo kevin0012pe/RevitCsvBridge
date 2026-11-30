@@ -106,9 +106,10 @@ namespace Kebimsky.Services
                 case ValueKind.Number:
                     var number = parameter.AsDouble();
                     EnsureFinite(number, definition.Name);
+                    // RawValue stays exact (internal units) for change detection; the CSV shows readable values.
                     value.RawValue = number.ToString("G17", Invariant);
-                    value.ExportValue = (string.IsNullOrEmpty(definition.UnitId) ? number :
-                        UnitUtils.ConvertFromInternalUnits(number, new ForgeTypeId(definition.UnitId))).ToString("G17", Invariant);
+                    value.ExportValue = InvariantNumber.FormatDisplay(string.IsNullOrEmpty(definition.UnitId) ? number :
+                        UnitUtils.ConvertFromInternalUnits(number, new ForgeTypeId(definition.UnitId)));
                     break;
                 case ValueKind.ElementReference:
                     value.RawValue = value.ExportValue = ElementIds.GetValue(parameter.AsElementId()).ToString(Invariant);

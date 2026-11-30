@@ -97,7 +97,7 @@ namespace RevitCsvBridge.Core
             }
             double number;
             Require(double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out number) && !double.IsNaN(number) && !double.IsInfinity(number), "Se esperaba un número finito con punto decimal, sin separador de miles.");
-            return number.ToString("G17", CultureInfo.InvariantCulture);
+            return InvariantNumber.Format(number);
         }
         internal static ParameterDefinition Clone(ParameterDefinition p)
         {

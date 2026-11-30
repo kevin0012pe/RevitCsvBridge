@@ -1,5 +1,12 @@
 # Comprobaciones de Kebimsky y entregas anteriores
 
+## Números legibles y aceptación de avisos — 30/11/2026 (sobre preview.23, sin entrega)
+
+- Los valores numéricos del CSV usan el texto exacto más corto y, cuando proceden de Revit, se redondean a 12 cifras significativas para ocultar el ruido de conversión. `RawValue` sigue guardando el valor interno exacto con 17 cifras, de modo que la detección de cambios no varía.
+- Nueva opción **Aceptar avisos de Revit** al importar, desactivada por defecto. Las advertencias se aceptan con `DeleteWarning` y se listan en el informe con sus ID; los errores siempre revierten.
+- Ejecutado sobre preview.23: 68/68 pruebas del núcleo en .NET Framework 4.8, .NET 8 y .NET 10, incluidas 20 000 comprobaciones de ida y vuelta exacta y la compatibilidad con exportaciones de 17 cifras. Compilación `Release.R23` y `Release.R25` sin errores ni advertencias. UiSmoke correcto para 2023 y 2025, incluidos el enlace y el valor inicial de la nueva casilla, y que la casilla no invalida la vista previa. R27 no se compiló porque este equipo no tiene las referencias de Revit 2027. No se generó DLL de entrega, paquete ni MSI.
+- Pendiente en Revit: exportar longitudes y áreas y confirmar que el CSV muestra valores limpios; reimportar sin editar debe dar cero cambios. Repetir un valor de Marca en dos elementos: sin la opción debe revertirse; con la opción debe aplicarse y el informe debe listar el aviso.
+
 ## Selector ampliado — 0.1.0-preview.23
 
 - Pasaron las 66 pruebas del núcleo en .NET Framework 4.8 y .NET 8 y las comprobaciones WPF para Revit 2023 y 2025. Las pruebas cubren grupos de inclusión, exclusión y desactivación, vista previa con recuento de elementos únicos, selección a partir de un ejemplo, operaciones sobre la selección y reasignación al importar JSON.
