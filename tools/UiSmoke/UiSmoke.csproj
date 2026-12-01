@@ -12,6 +12,8 @@
     <Compile Include="../../src/Kebimsky/ViewModels/*.cs" Link="ViewModels/%(Filename)%(Extension)"/>
     <Compile Include="../../src/Kebimsky/Views/ElementSelectorView.xaml.cs" Link="Views/ElementSelectorView.xaml.cs"/>
     <Compile Include="../../src/Kebimsky/Views/RevitCsvBridgeView.xaml.cs" Link="Views/RevitCsvBridgeView.xaml.cs"/>
+    <Compile Include="../../src/Kebimsky/Views/ExportPreviewWindow.xaml.cs" Link="Views/ExportPreviewWindow.xaml.cs"/>
+    <Page Include="../../src/Kebimsky/Views/ExportPreviewWindow.xaml" Link="Views/ExportPreviewWindow.xaml"/>
     <Compile Include="../../src/Kebimsky/Views/WpfWindowResources.cs" Link="Views/WpfWindowResources.cs"/>
     <Page Include="../../src/Kebimsky/Views/ElementSelectorView.xaml" Link="Views/ElementSelectorView.xaml"/>
     <Page Include="../../src/Kebimsky/Views/RevitCsvBridgeView.xaml" Link="Views/RevitCsvBridgeView.xaml"/>

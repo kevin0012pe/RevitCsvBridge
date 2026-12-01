@@ -17,6 +17,7 @@ public sealed class ModelSourceChoice : ObservableObject
     private bool _isSelected;
     public ModelSourceChoice(ModelSourceInfo source) => Source = source;
     public ModelSourceInfo Source { get; }
+    public bool IsHost => Source.IsHost;
     public string Name => Source.Name;
     public string Details => Source.Details;
     public bool IsAvailable => Source.IsAvailable;
@@ -29,22 +30,46 @@ public sealed class CategoryChoice : ObservableObject
     public CategoryChoice(CategoryInfo category) => Category = category;
     public CategoryInfo Category { get; }
     public string Name => Category.Name;
+    public bool IsModel => Category.IsModel;
     public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
 }
 
 public sealed class ParameterChoice : ObservableObject
 {
     private bool _isSelected;
-    public ParameterChoice(ParameterDefinition definition, string sourceNames, bool distinguishSource, bool isAvailableInHost)
-    { Definition = definition; SourceNames = sourceNames; DistinguishSource = distinguishSource; IsAvailableInHost = isAvailableInHost; }
+    public ParameterChoice(ParameterDefinition definition, string sourceNames, bool distinguishSource, bool isAvailableInHost, string? qualifier = null)
+    {
+        Definition = definition; SourceNames = sourceNames; DistinguishSource = distinguishSource; IsAvailableInHost = isAvailableInHost;
+        // An explicit qualifier (CSV tool) replaces the source-name suffix used by other tools.
+        Qualifier = qualifier ?? (distinguishSource ? sourceNames : "");
+    }
     public ParameterDefinition Definition { get; }
     public string SourceNames { get; }
     public bool DistinguishSource { get; }
     public bool IsAvailableInHost { get; }
+    /// <summary>Text that tells apart parameters sharing name and scope, for example "texto" or "ID de elemento".</summary>
+    public string Qualifier { get; }
+    public bool IsElementReference => Definition.Kind == ValueKind.ElementReference;
     public string Label => Definition.Name + (Definition.Scope == ParameterScope.Type ? " [Tipo]" : " [Instancia]") +
-        (string.IsNullOrEmpty(Definition.UnitLabel) ? "" : " · " + Definition.UnitLabel) + (DistinguishSource ? " — " + SourceNames : "");
-    public string Detail => Definition.Kind + (string.IsNullOrEmpty(Definition.UnitLabel) ? "" : " · " + Definition.UnitLabel) + " · " + Definition.Key +
-        (SourceNames.Length == 0 ? "" : "\nOrigen: " + SourceNames);
+        (string.IsNullOrEmpty(Definition.UnitLabel) ? "" : " · " + Definition.UnitLabel) + (Qualifier.Length > 0 ? " — " + Qualifier : "");
+    public string Detail => KindLabel(Definition.Kind) + (string.IsNullOrEmpty(Definition.UnitLabel) ? "" : " · " + Definition.UnitLabel) + " · " + OriginLabel(Definition.Key) +
+        " · " + Definition.Key + (SourceNames.Length == 0 ? "" : "\nOrigen: " + SourceNames) +
+        (IsElementReference ? "\nReferencia por ID: se exporta como número y no se puede importar." : "");
+    public static string KindLabel(ValueKind kind) => kind switch
+    {
+        ValueKind.Text => "texto",
+        ValueKind.Integer => "entero",
+        ValueKind.Number => "número",
+        ValueKind.Boolean => "sí/no",
+        ValueKind.ElementReference => "ID de elemento",
+        _ => kind.ToString()
+    };
+    public static string OriginLabel(string key) =>
+        key.StartsWith("builtin:", StringComparison.Ordinal) ? "integrado de Revit" :
+        key.StartsWith("shared:", StringComparison.Ordinal) ? "compartido" :
+        key.StartsWith("project:", StringComparison.Ordinal) ? "de proyecto" :
+        key.StartsWith("family:", StringComparison.Ordinal) ? "de familia" :
+        key.StartsWith("$", StringComparison.Ordinal) ? "dato de Kebimsky" : "otro";
     public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
 }
 

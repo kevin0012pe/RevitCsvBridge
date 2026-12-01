@@ -21,6 +21,7 @@ public class Application : ExternalApplication
         {
             CreateRibbon();
             ElementToolsController.Initialize(Application);
+            CsvToolWindow.Initialize(Application);
             Diagnostics.Write("Cinta registrada");
         }
         catch (Exception error)
@@ -33,6 +34,7 @@ public class Application : ExternalApplication
     public override void OnShutdown()
     {
         ElementToolsController.Shutdown(Application);
+        CsvToolWindow.Shutdown(Application);
     }
 
     private void CreateRibbon()

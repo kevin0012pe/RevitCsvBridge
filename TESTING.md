@@ -1,5 +1,13 @@
 # Comprobaciones de Kebimsky y entregas anteriores
 
+## Parámetros CSV: ventana no modal y mejoras de Exportar — 01/12/2026 (sin entrega)
+
+- **Ventana no modal:** Parámetros CSV ya no bloquea Revit. Las lecturas y escrituras pasan por un ExternalEvent (`RevitGatewayDispatcher`); el resultado vuelve al hilo de la ventana mediante su Dispatcher. Mientras Revit procesa, la ventana desactiva sus controles. Una sola ventana por sesión, cerrada al cerrar su proyecto o Revit.
+- **Exportar:** casilla **Mostrar vínculos**; buscador de categorías, **Solo de modelo** y **Ver solo marcadas**; etiquetas que distinguen parámetros con el mismo nombre; parámetros de ID ocultos por defecto; volver a analizar conserva columnas y filtros; vista previa en ventana propia (hasta 1000 filas, búsqueda, orden, columnas técnicas al final y ocultas por defecto, encabezados `__UniqueId` sin perder guiones bajos).
+- Ejecutado: 68/68 pruebas del núcleo en .NET Framework 4.8, .NET 8 y .NET 10. Compilación `Release.R23` y `Release.R25` sin errores ni advertencias. UiSmoke correcto para 2023 y 2025, con pruebas nuevas de vínculos, categorías, etiquetas, conservación al reanalizar, ventana de vista previa y solicitudes que Revit procesa más tarde. ElementToolsUiSmoke correcto. R27 no se compiló.
+- Entrega `0.1.0-preview.24` (MSI `0.1.24`) generada con `BuildPackage.ps1` para Revit 2023 y 2025: pruebas del núcleo, UiSmoke, ElementToolsUiSmoke y, para 2025, la carga WPF con dos instancias de la DLL (incluida la nueva ventana de vista previa). Ambos MSI pasaron su verificación. Instalada el 01/12/2026 para el usuario actual con `Install.ps1` en `Kebimsky/0.1.0-preview.24`; hashes SHA-256 verificados y un único manifiesto con el AddInId por año. Se generó desde el árbol de trabajo sin confirmar sobre `bebdd50`. El paquete de 2023 se compiló antes de añadir una comprobación de nulos que solo usa la prueba de carga WPF de 2025.
+- **Pendiente en Revit:** abrir la ventana y seguir trabajando en Revit (seleccionar, cambiar de vista); analizar, exportar, importar y aplicar con la ventana abierta; comprobar que deshacer revierte la importación; cambiar de proyecto activo con la ventana abierta (debe avisar que el modelo activo cambió); cerrar el proyecto (la ventana debe cerrarse); ejecutar una operación mientras otro comando de Revit está activo.
+
 ## Números legibles y aceptación de avisos — 30/11/2026 (sobre preview.23, sin entrega)
 
 - Los valores numéricos del CSV usan el texto exacto más corto y, cuando proceden de Revit, se redondean a 12 cifras significativas para ocultar el ruido de conversión. `RawValue` sigue guardando el valor interno exacto con 17 cifras, de modo que la detección de cambios no varía.

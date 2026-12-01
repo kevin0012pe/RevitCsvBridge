@@ -99,6 +99,8 @@ internal static class Program
             window.Close();
             CheckSourceSelection(output);
             CheckHostFilterParameterSelection(output);
+            CheckExportListsAndPreview(output);
+            CheckDeferredRevitRequests(output);
             CheckSourceUnitsAndColumnPreset(output, fixtures);
             CheckElementSelector(output, fixtures);
             Check(string.IsNullOrWhiteSpace(trace.ToString()), "WPF binding errors: " + trace);
@@ -140,13 +142,11 @@ internal static class Program
         var content = (FrameworkElement)window.Content;
         Render(content, Path.Combine(output, "exportar-origenes.png"));
         Render(content, Path.Combine(output, "exportar-origenes-minimo.png"), (int)window.MinWidth - 36, (int)window.MinHeight - 70);
-        var previewExpander = Find<Expander>(content, expander =>
-            expander.Header?.ToString()?.StartsWith("Vista previa de datos", StringComparison.Ordinal) == true);
-        Check(previewExpander != null, "Source export preview expander exists");
-        previewExpander!.IsExpanded = true;
-        Render(content, Path.Combine(output, "exportar-origenes-preview.png"));
-        Render(content, Path.Combine(output, "exportar-origenes-preview-minimo.png"), (int)window.MinWidth - 36, (int)window.MinHeight - 70);
-        previewExpander.IsExpanded = false;
+        var previewWindow = window.ShowPreviewWindow(vm);
+        var previewContent = (FrameworkElement)previewWindow.Content;
+        Render(previewContent, Path.Combine(output, "exportar-origenes-preview.png"), 1120, 660);
+        Render(previewContent, Path.Combine(output, "exportar-origenes-preview-minimo.png"), (int)previewWindow.MinWidth - 32, (int)previewWindow.MinHeight - 40);
+        previewWindow.Close();
         var unavailableCheckbox = Find<CheckBox>(content, checkbox =>
             checkbox.DataContext is ModelSourceChoice choice && choice.Source.Id == DemoGateway.UnloadedSourceId &&
             BindingOperations.GetBinding(checkbox, CheckBox.IsCheckedProperty)?.Path.Path == "IsSelected");
@@ -231,6 +231,118 @@ internal static class Program
             "Unchecking restores linked choices and preserves the current selection");
         window.Close();
     }
+    private static void CheckDeferredRevitRequests(string output)
+    {
+        // Simulates the modeless window: Revit runs each request later, when it is idle.
+        var revit = new DeferredDispatcher();
+        var vm = new RevitCsvBridgeViewModel(new DemoGateway(), Path.Combine(output, "presets-diferido"), revit);
+        var window = new RevitCsvBridgeView(vm);
+        Check(vm.IsBusy && vm.Sources.Count == 0 && !vm.RefreshSourcesCommand.CanExecute(null), "The window waits for Revit and disables commands");
+        Render((FrameworkElement)window.Content, Path.Combine(output, "esperando-revit.png"));
+        revit.RunAll();
+        Check(!vm.IsBusy && vm.Sources.Count == 3 && vm.Categories.Count == 1 && vm.RefreshSourcesCommand.CanExecute(null),
+            $"Requests complete after Revit processes them: busy={vm.IsBusy} sources={vm.Sources.Count} categories={vm.Categories.Count} status={vm.Status}");
+        vm.Categories[0].IsSelected = true;
+        vm.AnalyzeCommand.Execute(null);
+        Check(vm.IsBusy && !vm.CatalogReady, "Analysis waits for Revit");
+        revit.RunAll();
+        Check(!vm.IsBusy && vm.CatalogReady && vm.Parameters.Count > 0, "Analysis completes after Revit processes it");
+        window.Close();
+    }
+    private static void CheckExportListsAndPreview(string output)
+    {
+        var gateway = new DemoGateway();
+        gateway.ExtraCategories.Add(new CategoryInfo { Key = "-2000280", Name = "Áreas", IsModel = true });
+        gateway.ExtraCategories.Add(new CategoryInfo { Key = "-2000530", Name = "Etiquetas de puerta", IsModel = false });
+        foreach (var element in gateway.Snapshot.Elements)
+        {
+            element.Parameters.Add(new ParameterValue { Definition = new ParameterDefinition { Key = "$category", Name = "Categoría", Kind = ValueKind.Text },
+                OwnerUniqueId = element.UniqueId, RawValue = "Puertas", ExportValue = "Puertas", HasValue = true });
+            foreach (var key in new[] { "builtin:-1140362", "builtin:-1140363" })
+                element.Parameters.Add(new ParameterValue { Definition = new ParameterDefinition { Key = key, Name = "Categoría", Kind = ValueKind.ElementReference },
+                    OwnerUniqueId = element.UniqueId, RawValue = "-2000014", ExportValue = "-2000014", HasValue = true });
+        }
+        var vm = new RevitCsvBridgeViewModel(gateway, Path.Combine(output, "presets-listas"));
+        var window = new RevitCsvBridgeView(vm);
+        var content = (FrameworkElement)window.Content;
+
+        // Origen de datos: hiding links hides and deselects them.
+        Check(vm.ShowLinks && vm.SourceView.Count == 3, "Links are shown by default");
+        vm.Sources.Single(s => s.Source.Id == DemoGateway.LinkedSourceId).IsSelected = true;
+        vm.ShowLinks = false;
+        Check(vm.SourceView.Count == 1 && vm.Sources.Where(s => !s.IsHost).All(s => !s.IsSelected), "Hiding links hides and deselects them");
+        vm.ClearSourcesCommand.Execute(null); vm.SelectAllSourcesCommand.Execute(null);
+        Check(vm.Sources.Single(s => s.IsHost).IsSelected && vm.Sources.Where(s => !s.IsHost).All(s => !s.IsSelected), "Todos only selects visible sources");
+        vm.ShowLinks = true;
+        Check(vm.SourceView.Count == 3, "Showing links restores the list");
+
+        // Categorías: model filter, accent-insensitive search, visible-only Todas, only-checked view.
+        Check(vm.Categories.Count == 3 && vm.CategoryView.Count == 2, "Non-model categories are hidden by default");
+        vm.OnlyModelCategories = false;
+        Check(vm.CategoryView.Count == 3, "Non-model categories can be shown");
+        vm.OnlyModelCategories = true;
+        vm.CategorySearch = "AREAS";
+        Check(vm.CategoryView.Count == 1 && ((CategoryChoice)vm.CategoryView.GetItemAt(0)).Name == "Áreas", "Category search ignores case and accents");
+        vm.SelectAllCategoriesCommand.Execute(null);
+        Check(vm.Categories.Count(c => c.IsSelected) == 1, "Todas selects only the visible categories");
+        vm.CategorySearch = "";
+        vm.OnlyCheckedCategories = true;
+        Check(vm.CategoryView.Count == 1 && vm.CategorySummary.StartsWith("1 marcadas", StringComparison.Ordinal), "Only-checked view and summary");
+        vm.OnlyCheckedCategories = false;
+        vm.ClearCategoriesCommand.Execute(null);
+        vm.Categories.Single(c => c.Category.Key == "-2000014").IsSelected = true;
+        vm.AnalyzeCommand.Execute(null);
+
+        // Parámetros: ID references hidden by default; same-name parameters get distinct labels.
+        var namesakes = vm.Parameters.Where(p => p.Definition.Name == "Categoría").ToList();
+        Check(namesakes.Count == 3 && namesakes.Select(p => p.Label).Distinct().Count() == 3, "Same-name parameters have distinct labels: " + string.Join(" | ", namesakes.Select(p => p.Label)));
+        Check(namesakes.Single(p => p.Definition.Kind == ValueKind.Text).Label == "Categoría [Instancia] — texto", "Text namesake is labelled by data type");
+        Check(namesakes.All(p => !p.Label.Contains("Modelo de prueba")), "Labels do not repeat the file name when all namesakes come from the same file");
+        Check(vm.ParameterView.Cast<ParameterChoice>().Count(p => p.Definition.Name == "Categoría") == 1, "ID parameters are hidden by default");
+        vm.ShowIdParameters = true;
+        Check(vm.ParameterView.Cast<ParameterChoice>().Count(p => p.Definition.Name == "Categoría") == 3, "ID parameters can be shown");
+        vm.ShowIdParameters = false;
+        Render(content, Path.Combine(output, "exportar-listas.png"));
+        Render(content, Path.Combine(output, "exportar-listas-minimo.png"), (int)window.MinWidth - 36, (int)window.MinHeight - 70);
+
+        // Re-analysis keeps columns and filters that still resolve.
+        vm.Parameters.Single(p => p.Definition.Name == "Marca").IsSelected = true;
+        vm.Parameters.Single(p => p.Definition.Name == "Sector").IsSelected = true;
+        vm.AddColumnsCommand.Execute(null);
+        vm.Columns[0].Header = "Marca editada";
+        var condition = vm.Filters.AddCondition(vm.Parameters.Single(p => p.Definition.Name == "Sector"));
+        condition.Value = "A";
+        vm.Categories.Single(c => c.Category.Key == "-2000280").IsSelected = true;
+        Check(!vm.CatalogReady, "Changing categories invalidates the catalog");
+        vm.AnalyzeCommand.Execute(null);
+        Check(vm.CatalogReady && vm.Columns.Count == 2 && vm.Columns[0].Header == "Marca editada" && vm.Filters.Children.Count == 1 &&
+            ((ConditionEditor)vm.Filters.Children[0]).Value == "A" && vm.Status.Contains("Se conservaron 2 columnas"),
+            "Re-analysis keeps columns, headers and filters: " + vm.Status);
+
+        // Preview window: user columns first, readable technical headers hidden by default, search across columns.
+        vm.Filters.Children.Clear();
+        vm.PreviewExportCommand.Execute(null);
+        var preview = window.ShowPreviewWindow(vm);
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        var grid = Find<DataGrid>((DependencyObject)preview.Content)!;
+        var headers = grid.Columns.Select(c => ((TextBlock)c.Header).Text).ToList();
+        Check(headers.First() == "Archivo de origen" && headers.Skip(headers.Count - 3).SequenceEqual(new[] { "__UniqueId", "__ModelKey", "__ExportId" }),
+            "Technical columns go last with both underscores: " + string.Join(", ", headers));
+        Check(grid.Columns.Where(c => ((TextBlock)c.Header).Text.StartsWith("__", StringComparison.Ordinal)).All(c => c.Visibility == Visibility.Collapsed),
+            "Technical columns are hidden by default");
+        vm.ShowTechnicalColumns = true;
+        Check(grid.Columns.All(c => c.Visibility == Visibility.Visible), "Technical columns can be shown");
+        vm.ShowTechnicalColumns = false;
+        Check(vm.ExportPreview.Count == 2, "Preview shows both rows");
+        vm.PreviewFilter = "p-02";
+        Check(vm.ExportPreview.Count == 1 && vm.ExportPreviewSummary.StartsWith("1 de 2 filas", StringComparison.Ordinal), "Preview search filters rows: " + vm.ExportPreviewSummary);
+        Render((FrameworkElement)preview.Content, Path.Combine(output, "vista-previa-ventana.png"), 1120, 660);
+        vm.PreviewFilter = "[x]' %*";
+        Check(vm.ExportPreview.Count == 0, "Preview search escapes special characters");
+        vm.PreviewFilter = "";
+        Check(ReferenceEquals(window.ShowPreviewWindow(vm), preview), "A second preview request reuses the open window");
+        window.Close();
+    }
     private static void CheckSourceUnitsAndColumnPreset(string output, string fixtures)
     {
         var gateway = new DemoGateway();
@@ -269,12 +381,10 @@ internal static class Program
         var window = new RevitCsvBridgeView(vm);
         var content = (FrameworkElement)window.Content;
         Render(content, Path.Combine(output, "exportar-unidades.png"));
-        var previewExpander = Find<Expander>(content, expander =>
-            expander.Header?.ToString()?.StartsWith("Vista previa de datos", StringComparison.Ordinal) == true);
-        Check(previewExpander != null, "Mixed-unit source export preview expander exists");
-        previewExpander!.IsExpanded = true;
-        Render(content, Path.Combine(output, "exportar-unidades-preview.png"));
+        var previewWindow = window.ShowPreviewWindow(vm);
+        Render((FrameworkElement)previewWindow.Content, Path.Combine(output, "exportar-unidades-preview.png"), 1120, 660);
         window.Close();
+        Check(!previewWindow.IsVisible, "Closing the main window closes the preview window");
 
         string presetFolder = Path.Combine(fixtures, "presets-unidades");
         Directory.CreateDirectory(presetFolder);
@@ -697,6 +807,39 @@ internal sealed class DemoElementSelectorService : IElementSelectorService
     }
 }
 
+internal sealed class DeferredDispatcher : IGatewayDispatcher
+{
+    private readonly Queue<Action> _pending = new();
+    public Task<T> RunAsync<T>(Func<T> work)
+    {
+        var completion = new TaskCompletionSource<T>();
+        var ui = Dispatcher.CurrentDispatcher;
+        _pending.Enqueue(() =>
+        {
+            Action finish;
+            try { var result = work(); finish = () => completion.SetResult(result); }
+            catch (Exception error) { finish = () => completion.SetException(error); }
+            ui.BeginInvoke(finish);
+        });
+        return completion.Task;
+    }
+    public void RunAll()
+    {
+        for (int i = 0; i < 20; i++)
+        {
+            while (_pending.Count > 0) _pending.Dequeue()();
+            DoEvents();
+            if (_pending.Count == 0) return;
+        }
+    }
+    /// <summary>Processes queued dispatcher work, as Revit's message loop does between requests.</summary>
+    public static void DoEvents()
+    {
+        var frame = new DispatcherFrame();
+        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false));
+        Dispatcher.PushFrame(frame);
+    }
+}
 internal sealed class DemoGateway : IModelGateway
 {
     public const string HostSourceId = "host";
@@ -737,13 +880,15 @@ internal sealed class DemoGateway : IModelGateway
         new ModelSourceInfo { Id = LinkedSourceId, Name = "Arquitectura vinculada.rvt", Details = "Vínculo cargado · 1 instancia", IsAvailable = true },
         new ModelSourceInfo { Id = UnloadedSourceId, Name = "Estructuras.rvt", Details = "Vínculo descargado", IsAvailable = false }
     };
+    public List<CategoryInfo> ExtraCategories { get; } = new();
     public List<CategoryInfo> GetCategories() => GetCategoriesForSources(new[] { HostSourceId });
     public List<CategoryInfo> GetCategoriesForSources(IEnumerable<string> sourceIds)
     {
         var selected = new HashSet<string>(sourceIds, StringComparer.Ordinal);
         return GetSources().Where(source => source.IsAvailable && selected.Contains(source.Id))
             .SelectMany(source => SnapshotFor(source.Id).Elements).GroupBy(element => element.CategoryKey)
-            .Select(group => new CategoryInfo { Key = group.Key, Name = group.First().CategoryName }).ToList();
+            .Select(group => new CategoryInfo { Key = group.Key, Name = group.First().CategoryName })
+            .Concat(selected.Contains(HostSourceId) ? ExtraCategories : Enumerable.Empty<CategoryInfo>()).ToList();
     }
     public ModelSnapshot Capture(IEnumerable<string> keys) => FilterSnapshot(Snapshot, keys);
     public List<SourceSnapshot> CaptureSources(IEnumerable<string> sourceIds, IEnumerable<string> categoryKeys)

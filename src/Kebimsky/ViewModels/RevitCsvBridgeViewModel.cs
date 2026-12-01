@@ -7,9 +7,12 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
@@ -24,6 +27,9 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
 {
     private const long MaxCsvBytes = 64L * 1024 * 1024;
     private readonly IModelGateway _gateway;
+    private readonly IGatewayDispatcher _dispatcher;
+    private readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
+    private int _busy;
     private readonly string _presetFolder;
     private readonly List<RelayCommand> _commands = new();
     private IReadOnlyList<SourceSnapshot>? _snapshots;
@@ -38,6 +44,15 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     private bool _acceptRevitWarnings;
     private IReadOnlyList<string> _acceptedWarnings = Array.Empty<string>();
     private string _search = "";
+    private bool _showLinks = true;
+    private string _categorySearch = "";
+    private bool _onlyCheckedCategories;
+    private bool _onlyModelCategories = true;
+    private bool _showIdParameters;
+    private string _previewFilter = "";
+    private bool _showTechnicalColumns;
+    private string _exportPreviewSummary = "Pulse Vista previa para generar la muestra.";
+    private int _exportPreviewTotal;
     private string _presetName = "Nuevo preset";
     private string _presetId = Guid.NewGuid().ToString("D");
     private string _delimiter = ",";
@@ -52,44 +67,84 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     private IReadOnlyList<ParameterChange> _changes = Array.Empty<ParameterChange>();
     private IReadOnlyList<ImportIssue> _issues = Array.Empty<ImportIssue>();
 
-    public RevitCsvBridgeViewModel(IModelGateway gateway, string? presetFolder = null)
+    public RevitCsvBridgeViewModel(IModelGateway gateway, string? presetFolder = null, IGatewayDispatcher? dispatcher = null)
     {
         _gateway = gateway ?? throw new ArgumentNullException(nameof(gateway));
+        _dispatcher = dispatcher ?? ImmediateGatewayDispatcher.Instance;
         _presetFolder = presetFolder ?? ResolvePresetFolder();
         _filters = CreateFilterEditor();
         ParameterView = CollectionViewSource.GetDefaultView(Parameters);
         ParameterView.Filter = item => item is ParameterChoice choice &&
-            (Search.Length == 0 || choice.Label.IndexOf(Search, StringComparison.CurrentCultureIgnoreCase) >= 0 || choice.Detail.IndexOf(Search, StringComparison.OrdinalIgnoreCase) >= 0);
+            (ShowIdParameters || !choice.IsElementReference) &&
+            (Search.Length == 0 || ContainsText(choice.Label, Search) || choice.Detail.IndexOf(Search, StringComparison.OrdinalIgnoreCase) >= 0);
+        SourceView = new ListCollectionView(Sources) { Filter = item => item is ModelSourceChoice source && IsSourceVisible(source) };
+        CategoryView = new ListCollectionView(Categories) { Filter = item => item is CategoryChoice category && IsCategoryVisible(category) };
+        Categories.CollectionChanged += (_, _) => OnPropertyChanged(nameof(CategorySummary));
         Columns.CollectionChanged += (_, _) => { InvalidateExportPreview(); RefreshCommands(); };
-        AnalyzeCommand = Command(Analyze, () => Sources.Any(s => s.IsSelected && s.IsAvailable) && Categories.Any(c => c.IsSelected));
-        RefreshSourcesCommand = Command(RefreshSources);
-        SelectAllSourcesCommand = Command(() => SetSources(true));
-        ClearSourcesCommand = Command(() => SetSources(false));
+        AnalyzeCommand = CommandAsync(AnalyzeAsync, () => Sources.Any(s => s.IsSelected && s.IsAvailable) && Categories.Any(c => c.IsSelected));
+        RefreshSourcesCommand = CommandAsync(RefreshSourcesAsync);
+        SelectAllSourcesCommand = CommandAsync(() => SetSourcesAsync(true));
+        ClearSourcesCommand = CommandAsync(() => SetSourcesAsync(false));
         SelectAllCategoriesCommand = Command(() => SetCategories(true));
         ClearCategoriesCommand = Command(() => SetCategories(false));
         AddColumnsCommand = Command(AddColumns, () => CatalogReady);
         RemoveColumnCommand = Command(() => { if (SelectedColumn != null) Columns.Remove(SelectedColumn); SelectedColumn = null; }, () => SelectedColumn != null);
         MoveColumnUpCommand = Command(() => MoveColumn(-1), () => SelectedColumn != null && Columns.IndexOf(SelectedColumn) > 0);
         MoveColumnDownCommand = Command(() => MoveColumn(1), () => SelectedColumn != null && Columns.IndexOf(SelectedColumn) < Columns.Count - 1);
-        PreviewExportCommand = Command(PreviewExport, () => CatalogReady && Columns.Count > 0);
-        ExportCommand = Command(Export, () => CatalogReady && Columns.Count > 0);
+        PreviewExportCommand = CommandAsync(PreviewExportAsync, () => CatalogReady && Columns.Count > 0);
+        ExportCommand = CommandAsync(ExportAsync, () => CatalogReady && Columns.Count > 0);
         NewPresetCommand = Command(NewPreset);
         SavePresetCommand = Command(SavePreset, () => CatalogReady && Columns.Count > 0);
-        LoadPresetCommand = Command(() => { if (SelectedPreset != null) LoadPreset(SelectedPreset.Path); }, () => SelectedPreset != null);
+        LoadPresetCommand = CommandAsync(() => SelectedPreset != null ? LoadPresetAsync(SelectedPreset.Path) : Task.CompletedTask, () => SelectedPreset != null);
         ExportPresetCommand = Command(ExportPreset, () => CatalogReady && Columns.Count > 0);
         ImportPresetCommand = Command(ImportPreset);
         BrowseImportCommand = Command(BrowseImport);
-        PreviewImportCommand = Command(PreviewImport, () => !string.IsNullOrWhiteSpace(ImportPath));
-        ApplyCommand = Command(Apply, () => CanApply);
+        PreviewImportCommand = CommandAsync(PreviewImportAsync, () => !string.IsNullOrWhiteSpace(ImportPath));
+        ApplyCommand = CommandAsync(ApplyAsync, () => CanApply);
         SaveReportCommand = Command(SaveReport, () => Changes.Count > 0 || Issues.Count > 0 || _reportStatus != "Sin previsualizar");
-        TryRun(RefreshSources);
         TryRun(RefreshPresets);
+        _ = TryRunAsync(RefreshSourcesAsync);
     }
 
     public ObservableCollection<ModelSourceChoice> Sources { get; } = new();
     public ObservableCollection<CategoryChoice> Categories { get; } = new();
     public ObservableCollection<ParameterChoice> Parameters { get; } = new();
     public ICollectionView ParameterView { get; }
+    public ListCollectionView SourceView { get; }
+    public ListCollectionView CategoryView { get; }
+    /// <summary>Raised by Vista previa so the view can show the preview window; Exportar refreshes the data without opening it.</summary>
+    public event EventHandler? ExportPreviewRequested;
+    public bool ShowLinks
+    {
+        get => _showLinks;
+        set
+        {
+            if (!SetProperty(ref _showLinks, value)) return;
+            SourceView.Refresh();
+            if (value || !Sources.Any(s => !s.IsHost && s.IsSelected)) return;
+            // Hidden links must not be exported by accident.
+            _suppressSourceEvents = true;
+            try { foreach (var source in Sources.Where(s => !s.IsHost)) source.IsSelected = false; }
+            finally { _suppressSourceEvents = false; }
+            _ = TryRunAsync(SourcesChangedAsync);
+        }
+    }
+    public string CategorySearch { get => _categorySearch; set { if (SetProperty(ref _categorySearch, value ?? "")) RefreshCategoryView(); } }
+    public bool OnlyCheckedCategories { get => _onlyCheckedCategories; set { if (SetProperty(ref _onlyCheckedCategories, value)) RefreshCategoryView(); } }
+    public bool OnlyModelCategories { get => _onlyModelCategories; set { if (SetProperty(ref _onlyModelCategories, value)) RefreshCategoryView(); } }
+    public string CategorySummary
+    {
+        get
+        {
+            int visible = CategoryView?.Count ?? Categories.Count;
+            int hidden = Categories.Count(c => c.IsSelected && !IsCategoryVisible(c));
+            return $"{Categories.Count(c => c.IsSelected)} marcadas · {visible} visibles de {Categories.Count}" + (hidden > 0 ? $" · {hidden} marcadas ocultas" : "");
+        }
+    }
+    public bool ShowIdParameters { get => _showIdParameters; set { if (SetProperty(ref _showIdParameters, value)) ParameterView.Refresh(); } }
+    public string PreviewFilter { get => _previewFilter; set { if (SetProperty(ref _previewFilter, value ?? "")) ApplyPreviewFilter(); } }
+    public bool ShowTechnicalColumns { get => _showTechnicalColumns; set => SetProperty(ref _showTechnicalColumns, value); }
+    public string ExportPreviewSummary { get => _exportPreviewSummary; private set => SetProperty(ref _exportPreviewSummary, value); }
     public ObservableCollection<ColumnEditor> Columns { get; } = new();
     public ObservableCollection<SavedPreset> Presets { get; } = new();
     public ColumnEditor? SelectedColumn { get => _selectedColumn; set { if (SetProperty(ref _selectedColumn, value)) RefreshCommands(); } }
@@ -114,6 +169,9 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     public IReadOnlyList<ParameterChange> Changes { get => _changes; private set => SetProperty(ref _changes, value); }
     public IReadOnlyList<ImportIssue> Issues { get => _issues; private set => SetProperty(ref _issues, value); }
     public bool CanApply => _plan?.CanApply == true;
+    /// <summary>True while Revit is processing a request; the window disables its inputs meanwhile.</summary>
+    public bool IsBusy => _busy > 0;
+    public bool IsIdle => _busy == 0;
     public string ImportSummary { get => _importSummary; private set => SetProperty(ref _importSummary, value); }
     public ICommand AnalyzeCommand { get; }
     public ICommand RefreshSourcesCommand { get; }
@@ -139,15 +197,24 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
 
     private ICommand Command(Action execute, Func<bool>? canExecute = null)
     {
-        var command = canExecute == null ? new RelayCommand(() => TryRun(execute)) : new RelayCommand(() => TryRun(execute), canExecute);
+        var command = new RelayCommand(() => TryRun(execute), () => IsIdle && (canExecute?.Invoke() ?? true));
         _commands.Add(command); return command;
     }
+    private ICommand CommandAsync(Func<Task> execute, Func<bool>? canExecute = null)
+    {
+        // With the immediate dispatcher the whole operation completes before Execute returns.
+        var command = new RelayCommand(() => _ = TryRunAsync(execute), () => IsIdle && (canExecute?.Invoke() ?? true));
+        _commands.Add(command); return command;
+    }
+    /// <summary>Runs model work through the dispatcher (an ExternalEvent in Revit).</summary>
+    private Task<T> Revit<T>(Func<IModelGateway, T> work) => _dispatcher.RunAsync(() => work(_gateway));
     private void RefreshCommands() { foreach (var command in _commands) command.NotifyCanExecuteChanged(); OnPropertyChanged(nameof(CanApply)); }
-    private void RefreshSources()
+    private async Task RefreshSourcesAsync()
     {
         InvalidateCatalog();
         var selected = new HashSet<string>(Sources.Where(s => s.IsSelected).Select(s => s.Source.Id), StringComparer.Ordinal);
-        var sources = _gateway.GetSources();
+        Status = "Leyendo el modelo activo y sus vínculos…";
+        var sources = await Revit(g => g.GetSources());
         _suppressSourceEvents = true;
         try
         {
@@ -155,65 +222,99 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
             foreach (var source in sources)
             {
                 var choice = new ModelSourceChoice(source) { IsSelected = !_sourcesInitialized ? source.IsHost : selected.Contains(source.Id) };
-                choice.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ModelSourceChoice.IsSelected) && !_suppressSourceEvents) TryRun(SourcesChanged); };
+                choice.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ModelSourceChoice.IsSelected) && !_suppressSourceEvents) _ = TryRunAsync(SourcesChangedAsync); };
                 Sources.Add(choice);
             }
             _sourcesInitialized = true;
         }
         finally { _suppressSourceEvents = false; }
-        SourcesChanged();
+        await SourcesChangedAsync();
     }
-    private void SetSources(bool selected)
+    private Task SetSourcesAsync(bool selected)
     {
         _suppressSourceEvents = true;
-        try { foreach (var source in Sources) source.IsSelected = selected; }
+        try { foreach (var source in Sources.Where(IsSourceVisible)) source.IsSelected = selected; }
         finally { _suppressSourceEvents = false; }
-        SourcesChanged();
+        return SourcesChangedAsync();
     }
-    private void SourcesChanged()
+    private async Task SourcesChangedAsync()
     {
         InvalidateCatalog();
         var selectedCategories = new HashSet<string>(Categories.Where(c => c.IsSelected).Select(c => c.Category.Key), StringComparer.Ordinal);
-        Categories.Clear();
         var sourceIds = SelectedSourceIds();
-        if (sourceIds.Count > 0)
-            foreach (var category in _gateway.GetCategoriesForSources(sourceIds).OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase))
+        var categories = sourceIds.Count == 0 ? new List<CategoryInfo>() : await Revit(g => g.GetCategoriesForSources(sourceIds));
+        Categories.Clear();
+        foreach (var category in categories.OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var choice = new CategoryChoice(category) { IsSelected = selectedCategories.Contains(category.Key) };
+            choice.PropertyChanged += (_, e) =>
             {
-                var choice = new CategoryChoice(category) { IsSelected = selectedCategories.Contains(category.Key) };
-                choice.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(CategoryChoice.IsSelected) && !_suppressCategoryEvents) InvalidateCatalog(); };
-                Categories.Add(choice);
-            }
+                if (e.PropertyName != nameof(CategoryChoice.IsSelected)) return;
+                OnPropertyChanged(nameof(CategorySummary));
+                if (!_suppressCategoryEvents) InvalidateCatalog();
+            };
+            Categories.Add(choice);
+        }
+        RefreshCategoryView();
         Status = sourceIds.Count == 0 ? "Marque al menos un archivo de origen." : $"{sourceIds.Count} archivos seleccionados. Elija categorías y analice los parámetros. Los vínculos se exportan por archivo.";
         RefreshCommands();
     }
     private List<string> SelectedSourceIds() => Sources.Where(s => s.IsSelected && s.IsAvailable).Select(s => s.Source.Id).ToList();
     private void SetCategories(bool selected)
     {
+        // Todas/Ninguna act on the visible (searched or filtered) categories only.
+        var visible = CategoryView.Cast<CategoryChoice>().ToList();
         _suppressCategoryEvents = true;
-        try { foreach (var category in Categories) category.IsSelected = selected; }
+        try { foreach (var category in visible) category.IsSelected = selected; }
         finally { _suppressCategoryEvents = false; }
         InvalidateCatalog();
+        OnPropertyChanged(nameof(CategorySummary));
     }
+    private bool IsSourceVisible(ModelSourceChoice source) => ShowLinks || source.IsHost;
+    private bool IsCategoryVisible(CategoryChoice category)
+    {
+        if (CategorySearch.Length > 0 && !ContainsText(category.Name, CategorySearch)) return false;
+        if (OnlyCheckedCategories) return category.IsSelected;
+        // A checked category stays visible so a selection never disappears silently.
+        return !OnlyModelCategories || category.IsModel || category.IsSelected;
+    }
+    private void RefreshCategoryView() { CategoryView?.Refresh(); OnPropertyChanged(nameof(CategorySummary)); }
+    private static bool ContainsText(string text, string search) =>
+        CultureInfo.CurrentCulture.CompareInfo.IndexOf(text, search.Trim(), CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
     private void InvalidateCatalog()
     {
         CatalogReady = false; _snapshots = null; InvalidateExportPreview();
-        Status = "Cambió la selección. Analice nuevamente: se restablecerán las columnas y filtros.";
+        Status = "Cambió la selección. Analice nuevamente; se conservarán las columnas y filtros que sigan disponibles.";
         RefreshCommands();
     }
-    private void InvalidateExportPreview() => ExportPreview = new DataTable().DefaultView;
-    private void Analyze()
+    private void InvalidateExportPreview()
     {
-        if ((Columns.Count > 0 || Filters.Children.Count > 0) && !Confirm("Al analizar se restablecerán las columnas y filtros actuales. Guarde primero el preset si desea conservarlos. ¿Continuar?")) return;
-        CaptureCatalog();
-        var snapshots = _snapshots ?? throw new InvalidOperationException("No se pudieron analizar los archivos de origen.");
-        Status = $"{snapshots.Sum(s => s.Snapshot.Elements.Count)} elementos en {snapshots.Count} archivos; {Parameters.Count} parámetros disponibles. Seleccione los parámetros y añada columnas.";
+        ExportPreview = new DataTable().DefaultView; _exportPreviewTotal = 0;
+        ExportPreviewSummary = "La vista previa no está actualizada. Pulse Actualizar para generarla de nuevo.";
     }
-    private void CaptureCatalog()
+    private async Task AnalyzeAsync()
     {
+        string kept = await CaptureCatalogAsync(preserveSelection: true);
+        var snapshots = _snapshots ?? throw new InvalidOperationException("No se pudieron analizar los archivos de origen.");
+        Status = $"{snapshots.Sum(s => s.Snapshot.Elements.Count)} elementos en {snapshots.Count} archivos; {Parameters.Count} parámetros disponibles." +
+            (kept.Length == 0 ? " Seleccione los parámetros y añada columnas." : " " + kept);
+    }
+    /// <summary>Loads the parameter catalog. With <paramref name="preserveSelection" />, keeps columns and filters that still resolve exactly.</summary>
+    private async Task<string> CaptureCatalogAsync(bool preserveSelection = false)
+    {
+        var keptColumns = preserveSelection ? Columns.Select(c => (c.Parameter.Definition, c.Header)).ToList() : new List<(ParameterDefinition, string)>();
+        FilterNode? keptFilter = null;
+        bool filterIncomplete = false;
+        if (preserveSelection && Filters.Children.Count > 0)
+        {
+            try { keptFilter = Filters.ToNode(); }
+            catch (FormatException) { filterIncomplete = true; }
+        }
         var keys = Categories.Where(c => c.IsSelected).Select(c => c.Category.Key).ToList();
         if (keys.Count == 0) throw new InvalidOperationException("Seleccione al menos una categoría.");
         CatalogReady = false; _snapshots = null;
-        var snapshots = _gateway.CaptureSources(SelectedSourceIds(), keys);
+        var sourceIds = SelectedSourceIds();
+        var snapshots = await Revit(g => g.CaptureSources(sourceIds, keys));
         var definitions = snapshots.SelectMany(s => s.Snapshot.Elements.SelectMany(e => e.Parameters)
             .Select(p => new { Definition = p.Definition, SourceName = s.Source.Name, s.Source.IsHost }))
             .GroupBy(p => p.Definition.Identity, StringComparer.Ordinal)
@@ -224,13 +325,65 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
             var definition = group.First().Definition;
             if (group.Any(p => p.Definition.Kind != definition.Kind || p.Definition.SpecId != definition.SpecId))
                 throw new FormatException("El parámetro «" + definition.Name + "» tiene tipos de datos diferentes entre archivos. Exporte esos archivos por separado.");
-            bool ambiguousName = definitions.Count(g => g.First().Definition.Name == definition.Name && g.First().Definition.Scope == definition.Scope) > 1;
-            Parameters.Add(new ParameterChoice(definition, string.Join(", ", group.Select(p => p.SourceName).Distinct()),
-                ambiguousName, group.Any(p => p.IsHost)));
+            string sourceNames = string.Join(", ", group.Select(p => p.SourceName).Distinct());
+            var namesakes = definitions.Where(g => g.First().Definition.Name == definition.Name && g.First().Definition.Scope == definition.Scope)
+                .Select(g => (Definition: g.First().Definition, Sources: string.Join(", ", g.Select(p => p.SourceName).Distinct()))).ToList();
+            Parameters.Add(new ParameterChoice(definition, sourceNames, namesakes.Count > 1, group.Any(p => p.IsHost),
+                Qualify(definition, sourceNames, namesakes)));
         }
         Columns.Clear(); SelectedColumn = null;
         Filters = CreateFilterEditor();
         _snapshots = snapshots; CatalogReady = true;
+        if (!preserveSelection) return "";
+
+        var removed = new List<string>();
+        foreach (var (definition, header) in keptColumns)
+        {
+            var match = Parameters.FirstOrDefault(p => p.Definition.Identity == definition.Identity && SameDataType(p.Definition, definition, false));
+            if (match == null) removed.Add(header); else AddColumn(match, header);
+        }
+        bool filterRemoved = filterIncomplete;
+        if (keptFilter != null)
+        {
+            var resolved = new Dictionary<string, ParameterChoice>(StringComparer.Ordinal);
+            foreach (var definition in FilterDefinitions(keptFilter))
+            {
+                var match = Parameters.FirstOrDefault(p => p.Definition.Identity == definition.Identity && SameDataType(p.Definition, definition, true));
+                if (match == null) { filterRemoved = true; break; }
+                resolved[definition.Identity] = match;
+            }
+            if (!filterRemoved) PopulateGroup(Filters, keptFilter, resolved);
+        }
+        var notes = new List<string>();
+        if (Columns.Count > 0) notes.Add($"Se conservaron {Columns.Count} columnas.");
+        if (removed.Count > 0) notes.Add("Se quitaron columnas que ya no existen en la selección: " + string.Join(", ", removed) + ".");
+        if (keptFilter != null && !filterRemoved) notes.Add("Se conservaron los filtros.");
+        if (filterRemoved) notes.Add("Se quitaron los filtros porque usan parámetros que ya no están disponibles o una condición estaba incompleta.");
+        return string.Join(" ", notes);
+    }
+    /// <summary>Distinguishes parameters that share name and scope: by data type, then by file, then by origin and technical key.</summary>
+    private static string Qualify(ParameterDefinition definition, string sourceNames, List<(ParameterDefinition Definition, string Sources)> namesakes)
+    {
+        if (namesakes.Count <= 1) return "";
+        var parts = new List<string>();
+        var rivals = namesakes;
+        if (rivals.Any(n => n.Definition.Kind != definition.Kind))
+        {
+            parts.Add(ParameterChoice.KindLabel(definition.Kind));
+            rivals = rivals.Where(n => n.Definition.Kind == definition.Kind).ToList();
+        }
+        if (rivals.Count > 1 && rivals.Any(n => n.Sources != sourceNames))
+        {
+            parts.Add(sourceNames);
+            rivals = rivals.Where(n => n.Sources == sourceNames).ToList();
+        }
+        if (rivals.Count > 1)
+        {
+            string origin = ParameterChoice.OriginLabel(definition.Key);
+            bool sameOrigin = rivals.Count(n => ParameterChoice.OriginLabel(n.Definition.Key) == origin) > 1;
+            parts.Add(sameOrigin ? origin + " " + definition.Key : origin);
+        }
+        return string.Join(" · ", parts);
     }
     private GroupEditor CreateFilterEditor() => new(Parameters.ToList(), InvalidateExportPreview, OnlyHostFilterParameters);
     private void AddColumns()
@@ -270,11 +423,12 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         };
         PresetStore.Validate(preset); return preset;
     }
-    private List<SourceExport> CreateExports()
+    private async Task<List<SourceExport>> CreateExportsAsync()
     {
         var preset = CurrentPreset();
+        var sourceIds = SelectedSourceIds();
         // Recapture before every export. The adapter and core reject changed definitions.
-        var current = _gateway.CaptureSources(SelectedSourceIds(), preset.CategoryKeys);
+        var current = await Revit(g => g.CaptureSources(sourceIds, preset.CategoryKeys));
         var exports = SourceExportService.CreateExports(current, preset);
         if (exports.Count == 0) throw new InvalidOperationException("Seleccione al menos un archivo de origen y vuelva a analizar.");
         return exports;
@@ -295,24 +449,57 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
             while (headers.Contains(unitsHeader) || unitsHeader == sourceHeader) unitsHeader += " (origen)";
             table.Columns.Add(unitsHeader, typeof(string));
         }
-        foreach (var header in headers) table.Columns.Add(header, typeof(string));
+        // User columns first; the reserved identity columns go last (hidden by default in the preview window).
+        var order = Enumerable.Range(0, headers.Count).Where(i => !headers[i].StartsWith("__", StringComparison.Ordinal))
+            .Concat(Enumerable.Range(0, headers.Count).Where(i => headers[i].StartsWith("__", StringComparison.Ordinal))).ToList();
+        foreach (var index in order) table.Columns.Add(headers[index], typeof(string));
         foreach (var export in exports)
         {
             var rows = CsvCodec.Parse(export.Bundle.Csv, export.Bundle.Manifest.Delimiter[0]);
             var origin = new List<object> { export.Source.Name };
             if (mixedUnits.Count > 0) origin.Add(string.Join("; ", export.Bundle.Manifest.Columns.Where(c => mixedUnits.Contains(c.Parameter.Identity))
                 .Select(c => c.Header + ": " + (c.Parameter.UnitLabel.Length > 0 ? c.Parameter.UnitLabel : c.Parameter.UnitId))));
-            foreach (var row in rows.Skip(1).Take(100 - table.Rows.Count))
-                table.Rows.Add(origin.Concat(row.Cast<object>()).ToArray());
+            foreach (var row in rows.Skip(1).Take(MaxPreviewRows - table.Rows.Count))
+                table.Rows.Add(origin.Concat(order.Select(i => (object)row[i])).ToArray());
         }
         ExportPreview = table.DefaultView;
-        int count = exports.Sum(e => e.Bundle.Manifest.Rows.Count);
-        Status = $"{count} elementos en {exports.Count} archivos. Vista previa: {table.Rows.Count} filas. Se exportará un CSV y un JSON por archivo de origen.";
+        _exportPreviewTotal = exports.Sum(e => e.Bundle.Manifest.Rows.Count);
+        ApplyPreviewFilter();
+        Status = $"{_exportPreviewTotal} elementos en {exports.Count} archivos. Vista previa: {table.Rows.Count} filas. Se exportará un CSV y un JSON por archivo de origen.";
     }
-    private void PreviewExport() => ShowExportPreview(CreateExports());
-    private void Export()
+    private const int MaxPreviewRows = 1000;
+    private void ApplyPreviewFilter()
     {
-        var exports = CreateExports(); ShowExportPreview(exports);
+        var view = ExportPreview;
+        if (view.Table == null || view.Table.Columns.Count == 0) return;
+        string text = PreviewFilter.Trim();
+        try { view.RowFilter = text.Length == 0 ? "" : PreviewRowFilter(view.Table, text); }
+        catch (Exception ex) when (ex is EvaluateException || ex is SyntaxErrorException) { view.RowFilter = ""; }
+        int shown = view.Count, sampled = view.Table.Rows.Count;
+        ExportPreviewSummary = (text.Length == 0 ? $"{sampled} filas" : $"{shown} de {sampled} filas coinciden con «{text}»") +
+            (_exportPreviewTotal > sampled ? $" · muestra de las primeras {sampled} de {_exportPreviewTotal} filas que se exportarán" : $" · se exportarán {_exportPreviewTotal} filas");
+    }
+    /// <summary>Case-insensitive "contains" across every preview column, with DataView expression escaping.</summary>
+    internal static string PreviewRowFilter(DataTable table, string text)
+    {
+        var literal = new StringBuilder();
+        foreach (char c in text)
+        {
+            if (c == '[' || c == ']' || c == '*' || c == '%') literal.Append('[').Append(c).Append(']');
+            else if (c == '\'') literal.Append("''");
+            else literal.Append(c);
+        }
+        return string.Join(" OR ", table.Columns.Cast<DataColumn>().Select(column =>
+            "[" + column.ColumnName.Replace("\\", "\\\\").Replace("]", "\\]") + "] LIKE '%" + literal + "%'"));
+    }
+    private async Task PreviewExportAsync()
+    {
+        ShowExportPreview(await CreateExportsAsync());
+        ExportPreviewRequested?.Invoke(this, EventArgs.Empty);
+    }
+    private async Task ExportAsync()
+    {
+        var exports = await CreateExportsAsync(); ShowExportPreview(exports);
         var dialog = CsvSaveDialog(exports.Count == 1 ? "Exportar valores de parámetros" : $"Exportar {exports.Count} archivos: elija carpeta y nombre base", SafeFileName(PresetName) + ".csv");
         if (exports.Count > 1) dialog.OverwritePrompt = false;
         if (dialog.ShowDialog() != true) return;
@@ -390,7 +577,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         PresetStore.Save(path, preset); RefreshPresets(); SelectedPreset = Presets.FirstOrDefault(p => p.Path == path);
         Status = "Preset importado como copia. Pulse Cargar para validarlo contra el modelo actual.";
     }
-    private void LoadPreset(string path)
+    private async Task LoadPresetAsync(string path)
     {
         var preset = PresetStore.Load(path);
         if (preset.CategoryKeys.Count == 0) throw new FormatException("El preset no contiene categorías explícitas. Selecciónelas antes de exportar.");
@@ -400,7 +587,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         _suppressCategoryEvents = true;
         try { foreach (var category in Categories) category.IsSelected = preset.CategoryKeys.Contains(category.Category.Key); }
         finally { _suppressCategoryEvents = false; }
-        CaptureCatalog();
+        await CaptureCatalogAsync(preserveSelection: false);
         // Filter values use their saved units; column-only units may adapt to the chosen source.
         var definitions = FilterDefinitions(preset.Filter).Concat(preset.Columns.Select(c => c.Parameter)).GroupBy(d => d.Identity, StringComparer.Ordinal).Select(g => g.First()).ToList();
         var filterIdentities = new HashSet<string>(FilterDefinitions(preset.Filter).Select(d => d.Identity), StringComparer.Ordinal);
@@ -464,14 +651,20 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         _plan = null; Changes = Array.Empty<ParameterChange>(); Issues = Array.Empty<ImportIssue>(); _acceptedWarnings = Array.Empty<string>();
         _reportStatus = "Sin previsualizar"; ImportSummary = message; RefreshCommands();
     }
-    private void PreviewImport()
+    private async Task PreviewImportAsync()
     {
         InvalidateImport("Validando archivo y modelo…");
         var manifest = ExchangeService.LoadManifest(ImportPath);
         string csv = ReadCsv(ImportPath);
-        var current = _gateway.CaptureForImport(manifest);
-        var plan = ImportPlanner.Create(csv, manifest, current, ClearEmptyText ? EmptyCellPolicy.ClearText : EmptyCellPolicy.Keep, ValidateModelChanges);
-        _gateway.EnrichTypeImpact(plan);
+        var policy = ClearEmptyText ? EmptyCellPolicy.ClearText : EmptyCellPolicy.Keep;
+        bool validate = ValidateModelChanges;
+        // Capture, plan and type impact run in one Revit request so the model cannot change in between.
+        var plan = await Revit(g =>
+        {
+            var result = ImportPlanner.Create(csv, manifest, g.CaptureForImport(manifest), policy, validate);
+            g.EnrichTypeImpact(result);
+            return result;
+        });
         _plan = plan; Changes = plan.Changes; Issues = plan.Issues;
         _reportStatus = plan.Issues.Count > 0 ? "Bloqueado; no aplicado" : "Pendiente; no aplicado";
         int types = plan.Changes.Count(c => c.Parameter.Scope == ParameterScope.Type);
@@ -493,7 +686,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         }
         return new UTF8Encoding(false, true).GetString(bytes);
     }
-    private void Apply()
+    private async Task ApplyAsync()
     {
         var plan = _plan;
         if (plan?.CanApply != true) throw new InvalidOperationException("No existe una vista previa válida con cambios aplicables.");
@@ -508,7 +701,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         try
         {
             plan.AcceptWarnings = AcceptRevitWarnings;
-            int applied = _gateway.Apply(plan);
+            int applied = await Revit(g => g.Apply(plan));
             _acceptedWarnings = plan.AcceptedWarnings ?? new List<string>();
             _reportStatus = "Aplicado";
             ImportSummary = $"Importación completada: {applied} cambios aplicados en una transacción." +
@@ -570,15 +763,40 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         return current;
     }
     private static bool Confirm(string message) => MessageBox.Show(message, "Kebimsky", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+    /// <summary>
+    ///     Starts an operation that may wait for Revit. Revit external commands run without a WPF synchronization
+    ///     context, so one is installed while the operation starts: every continuation then resumes on this window's thread.
+    /// </summary>
+    private Task TryRunAsync(Func<Task> action)
+    {
+        bool install = SynchronizationContext.Current == null;
+        if (install) SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(_ui));
+        try { return TryRunCoreAsync(action); }
+        finally { if (install) SynchronizationContext.SetSynchronizationContext(null); }
+    }
+    private async Task TryRunCoreAsync(Func<Task> action)
+    {
+        SetBusy(+1);
+        try { await action(); }
+        catch (Exception ex) { ReportError(ex); }
+        finally { SetBusy(-1); }
+    }
+    private void SetBusy(int delta)
+    {
+        _busy = Math.Max(0, _busy + delta);
+        OnPropertyChanged(nameof(IsBusy)); OnPropertyChanged(nameof(IsIdle));
+        RefreshCommands();
+    }
+    private void ReportError(Exception ex)
+    {
+        string log = Log(ex);
+        Status = "No se pudo completar la operación: " + ex.Message;
+        MessageBox.Show(Status + (log.Length == 0 ? "" : "\n\nRegistro: " + log), "Kebimsky", MessageBoxButton.OK, MessageBoxImage.Error);
+    }
     private void TryRun(Action action)
     {
         try { action(); }
-        catch (Exception ex)
-        {
-            string log = Log(ex);
-            Status = "No se pudo completar la operación: " + ex.Message;
-            MessageBox.Show(Status + (log.Length == 0 ? "" : "\n\nRegistro: " + log), "Kebimsky", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
+        catch (Exception ex) { ReportError(ex); }
         finally { RefreshCommands(); }
     }
     private static string Log(Exception exception)

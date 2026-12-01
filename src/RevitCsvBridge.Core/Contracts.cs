@@ -35,6 +35,8 @@ namespace RevitCsvBridge.Core
     {
         public string Key { get; set; } = "";
         public string Name { get; set; } = "";
+        /// <summary>False for annotation, analytical and internal categories; used only to filter the list.</summary>
+        public bool IsModel { get; set; } = true;
     }
     public sealed class ParameterDefinition
     {

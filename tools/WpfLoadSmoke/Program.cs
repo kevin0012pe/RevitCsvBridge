@@ -12,6 +12,7 @@ internal static class Program
         ("Kebimsky.Views.TypeChangeWindow", "views/typechangewindow.xaml", "CategoryBox"),
         ("Kebimsky.Views.RoomTagCleanupWindow", "views/roomtagcleanupwindow.xaml", "PreviewGrid"),
         ("Kebimsky.Views.RevitCsvBridgeView", "views/revitcsvbridgeview.xaml", null),
+        ("Kebimsky.Views.ExportPreviewWindow", "views/exportpreviewwindow.xaml", "PreviewGrid"),
         ("Kebimsky.Views.ElementSelectorView", "views/elementselectorview.xaml", "GroupName"),
         ("Kebimsky.TitleBlocks.Views.TargetPickerWindow", "titleblocks/views/targetpickerwindow.xaml", "SearchBox")
     };

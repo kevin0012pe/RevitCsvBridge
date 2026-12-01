@@ -185,7 +185,7 @@ namespace Kebimsky.Services
                 return collector.Where(IsEligible).Select(e => e.Category)
                     .Where(category => !onlyBuiltIn || category.BuiltInCategory != BuiltInCategory.INVALID)
                     .GroupBy(c => ElementIds.GetValue(c.Id))
-                    .Select(g => new CategoryInfo { Key = CategoryKey(g.First()), Name = g.First().Name })
+                    .Select(g => new CategoryInfo { Key = CategoryKey(g.First()), Name = g.First().Name, IsModel = IsModelCategory(g.First()) })
                     .OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
@@ -469,6 +469,10 @@ namespace Kebimsky.Services
 
         private static bool IsEligible(Element element) => element != null && element.IsValidObject &&
             !(element is ElementType) && !(element is RevitLinkInstance) && element.Category != null;
+
+        // Internal categories such as <Boceto> are model-typed but never useful for parameter exchange.
+        private static bool IsModelCategory(Category category) =>
+            category.CategoryType == CategoryType.Model && !category.Name.StartsWith("<", StringComparison.Ordinal);
 
         internal static string CategoryKey(Category category) => ElementIds.GetValue(category.Id).ToString(CultureInfo.InvariantCulture);
 

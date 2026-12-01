@@ -92,7 +92,7 @@
                 <TextBlock Text="CSV UTF-8 + presets JSON" Foreground="#176C9A"/>
             </Border>
         </DockPanel>
-        <Border Grid.Row="1" Background="White" BorderBrush="#D9E1E8" BorderThickness="1" CornerRadius="5" Padding="9" Margin="0,0,0,12">
+        <Border Grid.Row="1" Background="White" BorderBrush="#D9E1E8" BorderThickness="1" CornerRadius="5" Padding="9" Margin="0,0,0,12" IsEnabled="{Binding IsIdle}">
             <Grid>
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <DockPanel LastChildFill="False">
@@ -115,19 +115,23 @@
                 </DockPanel>
             </Grid>
         </Border>
-        <TabControl Grid.Row="2" Background="White" BorderBrush="#D9E1E8" Padding="10">
+        <TabControl Grid.Row="2" Background="White" BorderBrush="#D9E1E8" Padding="10" IsEnabled="{Binding IsIdle}">
             <TabItem Header="  Exportar  ">
                 <Grid Margin="0,8,0,0">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="280"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                     <Grid>
-                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="140"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="50"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="110"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="50"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                         <TextBlock Text="1. Origen de datos" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                        <StackPanel Grid.Row="1" Orientation="Horizontal">
-                            <Button Content="Todos" Command="{Binding SelectAllSourcesCommand}"/>
-                            <Button Content="Ninguno" Command="{Binding ClearSourcesCommand}"/>
-                            <Button Content="Actualizar" Command="{Binding RefreshSourcesCommand}" ToolTip="Actualizar la lista de archivos y vínculos cargados."/>
+                        <StackPanel Grid.Row="1">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Todos" Command="{Binding SelectAllSourcesCommand}" ToolTip="Marca los archivos visibles."/>
+                                <Button Content="Ninguno" Command="{Binding ClearSourcesCommand}" ToolTip="Desmarca los archivos visibles."/>
+                                <Button Content="Actualizar" Command="{Binding RefreshSourcesCommand}" ToolTip="Actualizar la lista de archivos y vínculos cargados."/>
+                            </StackPanel>
+                            <CheckBox Content="Mostrar vínculos" IsChecked="{Binding ShowLinks}" Margin="4,3,0,0"
+                                      ToolTip="Desmarcado: solo el modelo activo. Los vínculos marcados se desmarcan al ocultarlos para no exportarlos por error."/>
                         </StackPanel>
-                        <ListBox Grid.Row="2" ItemsSource="{Binding Sources}" BorderBrush="#D9E1E8" Margin="0,4" HorizontalContentAlignment="Stretch">
+                        <ListBox Grid.Row="2" ItemsSource="{Binding SourceView}" BorderBrush="#D9E1E8" Margin="0,4" HorizontalContentAlignment="Stretch">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" IsEnabled="{Binding IsAvailable}" ToolTip="{Binding Details}"
@@ -141,15 +145,33 @@
                             </ListBox.ItemTemplate>
                         </ListBox>
                         <TextBlock Grid.Row="3" Text="Un CSV y un JSON por archivo. Vínculos: lectura desde este modelo." TextWrapping="Wrap" FontSize="11" Foreground="#536C7C" Margin="3,2,0,8"/>
-                        <TextBlock Grid.Row="4" Text="2. Categorías" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                        <StackPanel Grid.Row="5" Orientation="Horizontal"><Button Content="Todas" Command="{Binding SelectAllCategoriesCommand}"/><Button Content="Ninguna" Command="{Binding ClearCategoriesCommand}"/></StackPanel>
-                        <ListBox Grid.Row="6" ItemsSource="{Binding Categories}" BorderBrush="#D9E1E8" Margin="0,4">
+                        <DockPanel Grid.Row="4" LastChildFill="False">
+                            <TextBlock Text="2. Categorías" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <Button DockPanel.Dock="Right" Content="Ninguna" Command="{Binding ClearCategoriesCommand}" ToolTip="Desmarca las categorías visibles."/>
+                            <Button DockPanel.Dock="Right" Content="Todas" Command="{Binding SelectAllCategoriesCommand}" ToolTip="Marca las categorías visibles (según la búsqueda y los filtros)."/>
+                        </DockPanel>
+                        <StackPanel Grid.Row="6" Margin="0,2,0,0">
+                            <Grid>
+                                <TextBox x:Name="CategorySearchBox" Text="{Binding CategorySearch, UpdateSourceTrigger=PropertyChanged}" ToolTip="Buscar categoría (no distingue mayúsculas ni tildes)" AutomationProperties.Name="Buscar categoría"/>
+                                <TextBlock Text="Buscar categoría…" Foreground="#8A9AA6" Margin="9,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                                    <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=CategorySearchBox}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                    </Style></TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                            <WrapPanel Margin="2,4,0,0">
+                                <CheckBox Content="Solo de modelo" IsChecked="{Binding OnlyModelCategories}" Margin="0,0,12,0" ToolTip="Oculta categorías de anotación, analíticas e internas. Las categorías marcadas siempre se muestran."/>
+                                <CheckBox Content="Ver solo marcadas" IsChecked="{Binding OnlyCheckedCategories}"/>
+                            </WrapPanel>
+                        </StackPanel>
+                        <ListBox Grid.Row="7" ItemsSource="{Binding CategoryView}" BorderBrush="#D9E1E8" Margin="0,4">
                             <ListBox.ItemTemplate><DataTemplate><CheckBox Content="{Binding Name}" IsChecked="{Binding IsSelected}" Margin="3,4"/></DataTemplate></ListBox.ItemTemplate>
                         </ListBox>
-                        <Button Grid.Row="7" Content="Analizar parámetros" Command="{Binding AnalyzeCommand}" Style="{StaticResource PrimaryButton}" ToolTip="Analizar carga los parámetros de los archivos y categorías seleccionados; reinicia columnas y filtros."/>
+                        <TextBlock Grid.Row="8" Text="{Binding CategorySummary}" FontSize="11" Foreground="#536C7C" Margin="3,0,0,4" TextWrapping="Wrap"/>
+                        <Button Grid.Row="9" Content="Analizar parámetros" Command="{Binding AnalyzeCommand}" Style="{StaticResource PrimaryButton}" ToolTip="Carga los parámetros de los archivos y categorías seleccionados. Conserva las columnas y filtros que sigan disponibles."/>
                     </Grid>
                     <Grid Grid.Column="2">
-                        <Grid.RowDefinitions><RowDefinition Height="*" MinHeight="140"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="60"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <Grid.RowDefinitions><RowDefinition Height="3*" MinHeight="170"/><RowDefinition Height="Auto"/><RowDefinition Height="2*" MinHeight="60"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                         <Grid IsEnabled="{Binding CatalogReady}">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                             <Grid>
@@ -159,7 +181,14 @@
                                 <ListBox Grid.Row="2" ItemsSource="{Binding ParameterView}" BorderBrush="#D9E1E8">
                                     <ListBox.ItemTemplate><DataTemplate><CheckBox Content="{Binding Label}" IsChecked="{Binding IsSelected}" ToolTip="{Binding Detail}" Margin="3,3"/></DataTemplate></ListBox.ItemTemplate>
                                 </ListBox>
-                                <Button Grid.Row="3" Content="Agregar seleccionados a columnas →" Command="{Binding AddColumnsCommand}" HorizontalAlignment="Right"/>
+                                <Grid Grid.Row="3">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <CheckBox IsChecked="{Binding ShowIdParameters}" VerticalAlignment="Center" Margin="2,0,8,0"
+                                              ToolTip="Parámetros que guardan una referencia por ID (nivel, categoría, fase…). Se exportan como número y no se pueden importar.">
+                                        <TextBlock Text="Ver parámetros de ID" TextTrimming="CharacterEllipsis"/>
+                                    </CheckBox>
+                                    <Button Grid.Column="1" Content="Agregar a columnas →" Command="{Binding AddColumnsCommand}" ToolTip="Agrega los parámetros marcados como columnas del CSV."/>
+                                </Grid>
                             </Grid>
                             <Grid Grid.Column="2">
                                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -184,12 +213,9 @@
                             <ContentControl Content="{Binding Filters}"/>
                         </ScrollViewer>
                         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6">
-                            <Button Content="Vista previa" Command="{Binding PreviewExportCommand}"/>
+                            <Button Content="Vista previa…" Command="{Binding PreviewExportCommand}" ToolTip="Abre una ventana con una muestra de hasta 1000 filas, con búsqueda y orden por columnas."/>
                             <Button Content="Exportar CSV…" Command="{Binding ExportCommand}" Style="{StaticResource PrimaryButton}"/>
                         </StackPanel>
-                        <Expander Grid.Row="4" Header="Vista previa de datos · hasta 100 filas" IsExpanded="False">
-                            <DataGrid ItemsSource="{Binding ExportPreview}" AutoGenerateColumns="True" IsReadOnly="True" MaxHeight="120"/>
-                        </Expander>
                     </Grid>
                 </Grid>
             </TabItem>
@@ -266,7 +292,14 @@
             </TabItem>
         </TabControl>
         <Border Grid.Row="3" Background="#E6EDF3" CornerRadius="4" Padding="10" Margin="0,10,0,0">
-            <TextBlock Text="{Binding Status}" TextWrapping="Wrap" MaxHeight="65" ToolTip="{Binding Status}"/>
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center"
+                            Visibility="{Binding IsBusy, Converter={StaticResource BoolVisibility}}">
+                    <TextBlock Text="Revit está procesando…" Foreground="#536C7C" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                    <ProgressBar Width="120" Height="8" IsIndeterminate="True"/>
+                </StackPanel>
+                <TextBlock Text="{Binding Status}" TextWrapping="Wrap" MaxHeight="65" ToolTip="{Binding Status}"/>
+            </DockPanel>
         </Border>
     </Grid>
 </Window>
