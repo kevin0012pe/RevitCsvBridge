@@ -16,6 +16,9 @@ internal static class ElementToolsController
         session => new TypeChangeWindow(session), "Cambiar familia y tipo", usesActiveView: false);
     private static readonly ToolWindow TagCleanup = new(
         session => new RoomTagCleanupWindow(session), "Limpiar etiquetas", usesActiveView: true);
+    // Not bound to one view: the move always uses whichever view is active when «Mover» is pressed.
+    private static readonly ToolWindow Move = new(
+        session => new MoveElementsWindow(session), "Mover elementos", usesActiveView: false, eventName: "Kebimsky · Mover elementos");
 
     internal static void Initialize(UIControlledApplication application)
     {
@@ -31,6 +34,7 @@ internal static class ElementToolsController
         application.ControlledApplication.DocumentClosed -= DocumentClosed;
         TypeChange.Close();
         TagCleanup.Close();
+        Move.Close();
     }
 
     internal static Result OpenTypeChange(ExternalCommandData commandData, ref string message) =>
@@ -39,6 +43,9 @@ internal static class ElementToolsController
     internal static Result OpenTagCleanup(ExternalCommandData commandData, ref string message) =>
         TagCleanup.Open(commandData, ref message);
 
+    internal static Result OpenMove(ExternalCommandData commandData, ref string message) =>
+        Move.Open(commandData, ref message);
+
     private static void ViewActivated(object? sender, ViewActivatedEventArgs args) => RefreshContext();
     private static void DocumentClosed(object? sender, DocumentClosedEventArgs args) => RefreshContext();
 
@@ -46,6 +53,7 @@ internal static class ElementToolsController
     {
         TypeChange.Session?.RefreshContext();
         TagCleanup.Session?.RefreshContext();
+        Move.Session?.RefreshContext();
     }
 
     private static void DocumentChanged(object? sender, DocumentChangedEventArgs args)
@@ -53,6 +61,7 @@ internal static class ElementToolsController
         var document = args.GetDocument();
         TypeChange.Session?.ModelChanged(document);
         TagCleanup.Session?.ModelChanged(document);
+        Move.Session?.ModelChanged(document);
     }
 
     private sealed class ToolWindow
@@ -60,11 +69,13 @@ internal static class ElementToolsController
         private readonly Func<ElementToolsSession, Window> _create;
         private readonly string _name;
         private readonly bool _usesActiveView;
+        private readonly string? _eventName;
         private Window? _window;
         public ElementToolsSession? Session { get; private set; }
 
-        public ToolWindow(Func<ElementToolsSession, Window> create, string name, bool usesActiveView)
+        public ToolWindow(Func<ElementToolsSession, Window> create, string name, bool usesActiveView, string? eventName = null)
         {
+            _eventName = eventName;
             _create = create;
             _name = name;
             _usesActiveView = usesActiveView;
@@ -89,7 +100,7 @@ internal static class ElementToolsController
                     TaskDialog.Show("Kebimsky", "Abre un proyecto editable y termina cualquier operación de edición antes de usar esta herramienta.");
                     return Result.Cancelled;
                 }
-                var session = new ElementToolsSession(application, _usesActiveView);
+                var session = new ElementToolsSession(application, _usesActiveView, _eventName);
                 Session = session;
                 var window = _create(session);
                 _window = window;

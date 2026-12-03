@@ -12,6 +12,8 @@ namespace RevitCsvBridge.Core
         event EventHandler ContextChanged;
         event EventHandler PreviewInvalidated;
         Task<List<ElementTypeChoice>> GetTypesAsync();
+        /// <summary>Views and sheets for the "marked views" scope; views selected in Revit come pre-marked.</summary>
+        Task<List<TypeChangeViewChoice>> GetViewsAsync();
         Task<List<ElementOperationRow>> PreviewAsync(TypeChangeConfiguration configuration);
         Task<int> ApplyAsync(TypeChangeConfiguration configuration, IList<ElementOperationRow> rows);
         Task<ElementTypeChoice> PickTypeAsync();

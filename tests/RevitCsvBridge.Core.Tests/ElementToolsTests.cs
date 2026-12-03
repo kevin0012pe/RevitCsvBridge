@@ -223,6 +223,26 @@ internal static class ElementToolsTests
             read = TypeChangeStore.Load(path);
             Check(read.Version == 2 && read.Rules.All(entry => entry.CategoryId == -2000480));
             Check(read.Rules[0].CategoryName == "Etiquetas de habitación");
+            // Files written before the sheet scopes have no view members: all kinds, view-owned only, no views.
+            Check(read.Views.Count == 0 && read.ViewKinds.Count == 0 && read.ViewOwnedOnly);
+            var oldJson = JObject.Parse(File.ReadAllText(path));
+            Check(oldJson.Remove("Views") && oldJson.Remove("ViewKinds") && oldJson.Remove("ViewOwnedOnly"));
+            File.WriteAllText(path, oldJson.ToString());
+            read = TypeChangeStore.Load(path);
+            Check(read.Views.Count == 0 && read.ViewKinds.Count == 0 && read.ViewOwnedOnly && read.Scope == ElementToolScope.Selection);
+            // Existing scopes keep their stored numbers; the sheet scopes are appended.
+            Check((int)ElementToolScope.ActiveView == 0 && (int)ElementToolScope.Selection == 1 && (int)ElementToolScope.Project == 2);
+            config.Scope = ElementToolScope.SelectedViews;
+            config.Views = new List<string> { "sheet-a101", "legend-1" };
+            config.ViewKinds = new List<string> { "FloorPlan", TypeChangeViewKinds.Sheet };
+            config.ViewOwnedOnly = false;
+            TypeChangeStore.Save(path, config);
+            read = TypeChangeStore.Load(path);
+            Check(read.Scope == ElementToolScope.SelectedViews && read.Views.SequenceEqual(config.Views) &&
+                read.ViewKinds.SequenceEqual(config.ViewKinds) && !read.ViewOwnedOnly);
+            Check(TypeChangeConfiguration.UsesViewList(ElementToolScope.ActiveSheet) && TypeChangeConfiguration.UsesViewList(ElementToolScope.SelectedViews) &&
+                !TypeChangeConfiguration.UsesViewList(ElementToolScope.ActiveView) && !TypeChangeConfiguration.UsesViewList(ElementToolScope.Selection));
+            Check(TypeChangeViewKinds.Normalize("Walkthrough") == TypeChangeViewKinds.Other && TypeChangeViewKinds.Normalize("FloorPlan") == "FloorPlan");
             config.Rules.Clear();
             TypeChangeStore.Save(path, config);
             Check(TypeChangeStore.Load(path).Rules.Count == 0);
@@ -259,6 +279,17 @@ internal static class ElementToolsTests
         reject(c => c.Rules[0].IncludeText = string.Join(";", Enumerable.Repeat("x", 257)));
         reject(c => c.Rules = Enumerable.Range(0, 257).Select(i => Rule("R" + i)).ToList());
         reject(c => { c.Rules[0].Field = RuleField.TypeParameter; c.Rules[0].IncludeText = "x"; c.Rules[0].ParameterName = " "; });
+        reject(c => c.ViewKinds = null);
+        reject(c => c.ViewKinds.Add("Schedule"));
+        reject(c => c.ViewKinds.AddRange(new[] { "FloorPlan", "FloorPlan" }));
+        reject(c => c.Views = null);
+        reject(c => c.Views.Add(" "));
+        reject(c => c.Views.AddRange(new[] { "a", "a" }));
+        reject(c => c.Views = Enumerable.Range(0, TypeChangeStore.MaxViews + 1).Select(i => "v" + i).ToList());
+        var sheetScope = Config(Rule("Lámina"));
+        sheetScope.Scope = ElementToolScope.ActiveSheet;
+        sheetScope.ViewKinds.Add(TypeChangeViewKinds.Other);
+        TypeChangeStore.Validate(sheetScope);
         var unconditional = Config(Rule("Sin campo"));
         unconditional.Rules[0].Field = RuleField.TypeParameter;
         TypeChangeStore.Validate(unconditional);
@@ -293,6 +324,8 @@ internal static class ElementToolsTests
             reject(j => j["Rules"][0]["Enabled"] = JValue.CreateNull());
             reject(j => j["Rules"][0]["SourceType"] = JValue.CreateNull());
             reject(j => j["Rules"][0]["Unexpected"] = 1);
+            reject(j => j["Views"] = JValue.CreateNull());
+            reject(j => j["ViewKinds"] = new JArray("NoSuchKind"));
             foreach (var text in new[] { "{", "null", original + "{}", original.Replace("\"Version\": 1", "\"Version\": 1, \"Version\": 1") })
             {
                 File.WriteAllText(path, text);

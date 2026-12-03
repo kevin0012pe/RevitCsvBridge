@@ -20,5 +20,7 @@
     <Compile Include="../../src/Kebimsky/Views/RoomTagCleanupWindow.xaml.cs" Link="Views/RoomTagCleanupWindow.xaml.cs" />
     <Page Include="../../src/Kebimsky/Views/TypeChangeWindow.xaml" Link="Views/TypeChangeWindow.xaml" />
     <Page Include="../../src/Kebimsky/Views/RoomTagCleanupWindow.xaml" Link="Views/RoomTagCleanupWindow.xaml" />
+    <Compile Include="../../src/Kebimsky/Views/MoveElementsWindow.xaml.cs" Link="Views/MoveElementsWindow.xaml.cs" />
+    <Page Include="../../src/Kebimsky/Views/MoveElementsWindow.xaml" Link="Views/MoveElementsWindow.xaml" />
   </ItemGroup>
 </Project>

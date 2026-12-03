@@ -28,6 +28,7 @@ internal static class Program
             CheckTypeChanges(output);
             CheckCleanup(output);
             CheckTitleBlocks(output);
+            CheckMove(output);
             Check(string.IsNullOrWhiteSpace(trace.ToString()), "Errores de binding WPF: " + trace);
             File.WriteAllText(Path.Combine(output, "ui-check.txt"),
                 $"PASS: {_checks} comprobaciones de ventanas reales con servicio simulado; categorías, selección coherente, filtros, marcas, contexto, solicitudes pendientes y limpieza/membretes; capturas normales y mínimas; sin errores WPF. No se cargó Revit ni se modificaron modelos.\n", Encoding.UTF8);
@@ -195,6 +196,66 @@ internal static class Program
         Check(!apply.IsEnabled && grid.Items.Count == 5, "Cambio de alcance invalida aplicar y conserva la revisión anterior");
         Click(preview);
         Check(apply.IsEnabled, "Vista previa se regenera");
+
+        // Lámina activa y vistas marcadas: tipos de vista, solo anotaciones y lista de vistas.
+        var viewPanel = Named<Border>(window, "ViewScopePanel");
+        var viewList = Named<ListBox>(window, "ViewList");
+        var onlySheets = Named<CheckBox>(window, "OnlySheetsBox");
+        var ownedOnly = Named<CheckBox>(window, "OwnedOnlyBox");
+        var viewSearch = Named<TextBox>(window, "ViewSearchBox");
+        var kinds = Named<WrapPanel>(window, "ViewKindsPanel").Children.Cast<CheckBox>().ToList();
+        Check(service.GetViewsCalls == 1 && viewPanel.Visibility == Visibility.Collapsed && kinds.Count == TypeChangeViewKinds.All.Count &&
+            kinds.All(box => box.IsChecked == true) && ownedOnly.IsChecked == true,
+            "Las vistas se leen una vez; panel oculto fuera de láminas; todos los tipos y solo anotaciones por defecto");
+        scope.SelectedValue = ElementToolScope.ActiveSheet;
+        Pump();
+        Check(viewPanel.Visibility == Visibility.Visible && Named<DockPanel>(window, "ViewListPanel").Visibility == Visibility.Collapsed && !apply.IsEnabled,
+            "Lámina activa muestra los tipos de vista sin la lista e invalida aplicar");
+        foreach (var box in kinds) box.IsChecked = (string)box.Tag == "FloorPlan";
+        Click(preview);
+        Check(service.LastConfiguration!.Scope == ElementToolScope.ActiveSheet && service.LastConfiguration.ViewOwnedOnly &&
+            service.LastConfiguration.ViewKinds.SequenceEqual(new[] { "FloorPlan" }) && apply.IsEnabled,
+            "Lámina activa envía el filtro de tipos de vista y solo anotaciones");
+        tabs.SelectedIndex = 0;
+        Render(content, Path.Combine(output, "cambiar-lamina-activa.png"), 1184, 750);
+        scope.SelectedValue = ElementToolScope.SelectedViews;
+        Pump();
+        var views = viewList.ItemsSource.Cast<TypeChangeViewChoice>().ToList();
+        Check(viewList.Items.Count == 2 && onlySheets.IsChecked == true && views.Single(view => view.Selected).UniqueId == "sheet-a101",
+            "La lista muestra solo láminas y marca la lámina seleccionada en Revit");
+        onlySheets.IsChecked = false;
+        Check(viewList.Items.Count == 5, "Desmarcar «Solo láminas» muestra todas las vistas");
+        viewSearch.Text = "leyenda";
+        Check(viewList.Items.Count == 1, "El buscador filtra la lista de vistas");
+        ((TypeChangeViewChoice)viewList.Items[0]).Selected = true;
+        viewSearch.Text = "";
+        Check(!apply.IsEnabled && Named<TextBlock>(window, "ViewCountText").Text.StartsWith("2 marcadas"), "Marcar una vista invalida aplicar y actualiza el contador");
+        ownedOnly.IsChecked = false;
+        Check(Named<TextBlock>(window, "OwnedOnlyHintText").Text.Contains("todo el proyecto"), "Sin «solo anotaciones» avisa que los elementos de modelo cambian en todo el proyecto");
+        Click(preview);
+        Check(service.LastConfiguration!.Scope == ElementToolScope.SelectedViews && !service.LastConfiguration.ViewOwnedOnly &&
+            service.LastConfiguration.Views.SequenceEqual(new[] { "sheet-a101", "legend-1" }),
+            "Vistas marcadas envía los identificadores persistentes de láminas y vistas");
+        tabs.SelectedIndex = 0;
+        Render(content, Path.Combine(output, "cambiar-vistas-marcadas.png"), 1184, 750);
+        Render(content, Path.Combine(output, "cambiar-vistas-marcadas-minimo.png"), 964, 650);
+        foreach (var box in kinds) box.IsChecked = true;
+        ownedOnly.IsChecked = true;
+        Click(preview);
+        Check(service.LastConfiguration!.ViewKinds.Count == 0 && service.LastConfiguration.ViewOwnedOnly, "Todos los tipos marcados se guardan como sin filtro");
+        onlySelected.IsChecked = false;
+        state.SelectedIndex = 0;
+        search.Text = "A101";
+        Check(grid.Items.Count == 1 && ((ElementOperationRow)grid.Items[0]).UniqueId == "tag-1", "La búsqueda de resultados incluye la vista del elemento");
+        search.Text = "";
+        string json = Path.Combine(output, "vistas-marcadas.json");
+        TypeChangeStore.Save(json, service.LastConfiguration);
+        var reloaded = TypeChangeStore.Load(json);
+        Check(reloaded.Scope == ElementToolScope.SelectedViews && reloaded.Views.SequenceEqual(new[] { "sheet-a101", "legend-1" }),
+            "El JSON conserva el alcance y las vistas marcadas");
+        scope.SelectedValue = ElementToolScope.Selection;
+        Click(preview);
+        Check(viewPanel.Visibility == Visibility.Collapsed && apply.IsEnabled, "Volver a la selección oculta el panel de vistas");
         tabs.SelectedIndex = 0;
         Render(content, Path.Combine(output, "cambiar-condiciones.png"), 1184, 750);
         Named<Expander>(window, "ConditionsExpander").IsExpanded = true;
@@ -345,6 +406,112 @@ internal static class Program
         window.Close();
     }
 
+    private static void CheckMove(string output)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "kebimsky-mover-" + Guid.NewGuid().ToString("N"));
+        string store = Path.Combine(folder, "datos", "desplazamientos.json");
+        MoveElementsWindow.SkipQuestions = true;
+        try
+        {
+            var session = new MoveSession();
+            var window = new MoveElementsWindow(session, store);
+            var content = (FrameworkElement)window.Content;
+            var horizontal = Named<TextBox>(window, "HorizontalBox");
+            var vertical = Named<TextBox>(window, "VerticalBox");
+            var name = Named<TextBox>(window, "NameBox");
+            var move = Named<Button>(window, "MoveButton");
+            var save = Named<Button>(window, "SaveButton");
+            var delete = Named<Button>(window, "DeleteButton");
+            var list = Named<ListBox>(window, "PresetList");
+            var summary = Named<TextBlock>(window, "SummaryText");
+            var status = Named<TextBlock>(window, "StatusText");
+            Pump();
+            Check(horizontal.Text == "-0.26" && vertical.Text == "-0.209" && move.IsEnabled && !File.Exists(store), "Mover: sin configuración previa propone 0.26 a la izquierda y 0.209 abajo, sin escribir nada");
+            Check(summary.Text.Contains("0.26 m a la izquierda y 0.209 m hacia abajo"), "Mover: el resumen describe el desplazamiento: " + summary.Text);
+            Check(!save.IsEnabled && !delete.IsEnabled, "Mover: Guardar y Eliminar esperan un nombre o una selección");
+            Render(content, Path.Combine(output, "mover-inicial.png"), 444, 600);
+
+            horizontal.Text = "abc"; Pump();
+            Check(!move.IsEnabled && summary.Text.Contains("no es un número"), "Mover: un texto no numérico bloquea el botón: " + summary.Text);
+            horizontal.Text = "0"; vertical.Text = "0"; Pump();
+            Check(!move.IsEnabled && summary.Text.Contains("distinta de 0"), "Mover: 0; 0 no mueve nada");
+            horizontal.Text = "0,5"; vertical.Text = "-1.25"; Pump();
+            Check(move.IsEnabled && summary.Text.Contains("0.5 m a la derecha y 1.25 m hacia abajo"), "Mover: acepta coma decimal y signo: " + summary.Text);
+
+            session.Skipped.Add("2 bloqueados con chincheta");
+            Click(move);
+            Check(session.Calls == 1 && session.LastHorizontal == 0.5 && session.LastVertical == -1.25, "Mover: envía a Revit los metros de pantalla");
+            Check(status.Text.Contains("Se movieron 3 elementos") && status.Text.Contains("Planta de prueba") && status.Text.Contains("chincheta") && status.Text.Contains("Ctrl+Z"), "Mover: informa lo movido y lo omitido: " + status.Text);
+            Check(MoveOffsetStore.Load(store).Horizontal == 0.5 && MoveOffsetStore.Load(store).Vertical == -1.25, "Mover: el último desplazamiento usado queda guardado");
+            session.Skipped.Clear();
+
+            name.Text = "Cota NPT"; Pump();
+            Check(save.IsEnabled, "Mover: con nombre se puede guardar");
+            Click(save);
+            horizontal.Text = "-0.26"; vertical.Text = "-0.209"; name.Text = "Etiqueta"; Pump();
+            Click(save);
+            Check(list.Items.Count == 2 && MoveOffsetStore.Load(store).Presets.Count == 2, "Mover: los desplazamientos con nombre se guardan en disco");
+            list.SelectedIndex = 0; Pump();
+            Check(horizontal.Text == "0.5" && vertical.Text == "-1.25" && name.Text == "Cota NPT" && delete.IsEnabled, "Mover: elegir uno guardado carga sus valores");
+            Check(MoveOffsetStore.Load(store).Horizontal == 0.5, "Mover: el último cargado pasa a ser el valor por defecto");
+            Render(content, Path.Combine(output, "mover-guardados.png"), 444, 600);
+
+            string exported = Path.Combine(folder, "exportado.json");
+            window.ExportTo(exported);
+            Check(File.Exists(exported) && MoveOffsetStore.Load(exported).Presets.Count == 2 && status.Text.Contains("Exportado"), "Mover: exporta valores y lista a JSON");
+            Click(delete);
+            Check(list.Items.Count == 1 && MoveOffsetStore.Load(store).Presets.Single().Name == "Etiqueta" && horizontal.Text == "0.5", "Mover: eliminar quita solo el guardado elegido");
+            window.ImportFrom(exported);
+            Check(list.Items.Count == 2 && status.Text.Contains("Importado"), "Mover: importar recupera la lista: " + status.Text);
+            File.WriteAllText(Path.Combine(folder, "malo.json"), "{\"Format\":\"otro\"}");
+            Kebimsky.Diagnostics.ExpectErrors = true;
+            window.ImportFrom(Path.Combine(folder, "malo.json"));
+            Check(list.Items.Count == 2 && status.Text.Length > 0 && !status.Text.Contains("Importado"), "Mover: un JSON ajeno se rechaza sin cambiar la lista: " + status.Text);
+
+            session.Fail = "Selecciona en Revit los elementos que quieres mover.";
+            Click(move);
+            Check(status.Text.Contains("Selecciona en Revit") && move.IsEnabled, "Mover: los errores de Revit se muestran y la ventana sigue disponible");
+            session.Fail = null;
+            Kebimsky.Diagnostics.ExpectErrors = false;
+            Check(Kebimsky.Diagnostics.Expected == 2, "Mover: los dos errores provocados quedaron registrados en el diagnóstico");
+            session.SetAvailable(false); Pump();
+            Check(!move.IsEnabled && Named<TextBlock>(window, "ContextText").Text.Contains("Activa el proyecto"), "Mover: se bloquea si el proyecto deja de estar activo");
+            session.SetAvailable(true); Pump();
+            horizontal.Text = "0.3"; vertical.Text = "0"; Pump();
+            window.Close();
+            Check(session.IsDisposed && MoveOffsetStore.Load(store).Horizontal == 0.3 && MoveOffsetStore.Load(store).Vertical == 0, "Mover: al cerrar se recuerdan los valores escritos");
+
+            var reopened = new MoveElementsWindow(new MoveSession(), store);
+            Check(Named<TextBox>(reopened, "HorizontalBox").Text == "0.3" && Named<TextBox>(reopened, "VerticalBox").Text == "0" && Named<ListBox>(reopened, "PresetList").Items.Count == 2,
+                "Mover: al abrir de nuevo aparecen los últimos valores y la lista");
+            Check(Named<Button>(reopened, "MoveButton").IsEnabled, "Mover: un solo eje distinto de 0 basta para mover");
+            reopened.Close();
+        }
+        finally
+        {
+            MoveElementsWindow.SkipQuestions = false;
+            Kebimsky.Diagnostics.ExpectErrors = false;
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    }
+
+    private sealed class MoveSession : IMoveSession
+    {
+        public string DocumentTitle => "Modelo de prueba · sin conexión con Revit";
+        public bool IsAvailable { get; private set; } = true;
+        public event EventHandler? ContextChanged;
+        public int Calls; public double LastHorizontal, LastVertical; public string? Fail; public bool IsDisposed;
+        public List<string> Skipped = new();
+        public void SetAvailable(bool value) { IsAvailable = value; ContextChanged?.Invoke(this, EventArgs.Empty); }
+        public Task<MoveResult> MoveAsync(double horizontalMeters, double verticalMeters)
+        {
+            if (Fail != null) return Task.FromException<MoveResult>(new InvalidOperationException(Fail));
+            Calls++; LastHorizontal = horizontalMeters; LastVertical = verticalMeters;
+            return Task.FromResult(new MoveResult { Moved = 3, View = "Planta de prueba", Skipped = Skipped.ToList() });
+        }
+        public void Dispose() => IsDisposed = true;
+    }
+
     private static void Check(bool value, string message)
     {
         if (!value) throw new InvalidOperationException(message);
@@ -389,9 +556,14 @@ namespace Kebimsky
 {
     internal static class Diagnostics
     {
+        internal static bool ExpectErrors;
+        internal static int Expected;
         internal static void Write(string text, Exception? error = null)
         {
-            if (error != null) Console.Error.WriteLine(text + ": " + error);
+            if (error == null) return;
+            // Checks that provoke an error on purpose count it instead of failing the run through stderr.
+            if (ExpectErrors) { Expected++; return; }
+            Console.Error.WriteLine(text + ": " + error);
         }
     }
 }

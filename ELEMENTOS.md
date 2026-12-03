@@ -23,7 +23,7 @@ Los alcances **Vista activa** y **Lámina activa** se aplican al contexto con el
 ## Cambiar familia / tipo
 
 1. Abra un proyecto editable y pulse **Kebimsky → Elementos → Cambiar familia / tipo**.
-2. Elija el alcance: **Vista activa**, **Selección actual** o **Proyecto completo**. Se captura al pulsar **Revisar cambios**, de modo que puede cambiar la selección antes de analizar. Solo se modifican elementos del documento anfitrión.
+2. Elija el alcance: **Vista activa**, **Selección actual**, **Lámina activa con sus vistas**, **Vistas y láminas marcadas** o **Proyecto completo**. Se captura al pulsar **Revisar cambios**, de modo que puede cambiar la selección antes de analizar. Solo se modifican elementos del documento anfitrión. Si selecciona una ventana gráfica, **Selección actual** cambia el tipo de la propia ventana gráfica, no lo que hay dentro de su vista. Para cambiar las etiquetas de las vistas colocadas en una lámina, use uno de los dos alcances de láminas (ver [Cambiar dentro de las vistas de una lámina](#cambiar-dentro-de-las-vistas-de-una-lámina)).
 3. Elija una **Categoría** para cada cambio. Las listas de origen y destino muestran únicamente familias de esa categoría y los tipos de la familia elegida. Puede combinar reglas de etiquetas de habitación, etiquetas multicategoría y otras categorías mediante **+ Otro cambio**. **Tomar de un elemento** permite completar los datos desde Revit; Esc cancela la selección. El destino debe estar cargado y ser compatible con cada elemento. Un origen vacío acepta cualquier familia o tipo de la categoría elegida; no escriba `*`.
 4. Abra **Condiciones opcionales** solo si quiere cambiar algunos elementos del origen. Elija el campo y escriba los textos de inclusión y exclusión. Para un parámetro de instancia o tipo, indique también su nombre. Use `;` o un salto de línea para separar términos.
 5. Ordene las reglas con **Subir/Bajar**. Pulse **Revisar cambios** y revise el origen, destino, regla aplicada y motivo de cada resultado. Use **Mostrar solo marcados**, el buscador y el filtro de estado para acotar la tabla. **Marcar visibles** y **Desmarcar visibles** solo afectan a las filas mostradas; los checks ocultos se conservan y se incluyen en el contador total.
@@ -31,6 +31,14 @@ Los alcances **Vista activa** y **Lámina activa** se aplican al contexto con el
 7. Pulse **Aplicar cambios marcados** y confirme el total, incluidos los elementos marcados ocultos por los filtros. La operación se puede deshacer en Revit. Los controles quedan temporalmente deshabilitados mientras Revit procesa una solicitud.
 
 La ventana permanece vinculada al proyecto indicado en su cabecera. Si activa otro proyecto, la herramienta se pausa hasta volver al original; para trabajar en el nuevo, cierre la ventana y vuelva a abrirla allí. Si edita el modelo, los resultados se conservan para consultarlos pero debe actualizar la revisión antes de aplicar. **Actualizar catálogo** vuelve a leer los tipos y estilos disponibles sin cerrar la herramienta. La lectura y escritura del modelo se ejecutan mediante eventos externos de Revit; los lotes grandes pueden ocupar temporalmente la aplicación.
+
+### Cambiar dentro de las vistas de una lámina
+
+- **Lámina activa con sus vistas** revisa la lámina abierta en Revit al pulsar **Revisar cambios** y todas las vistas colocadas en ella.
+- **Vistas y láminas marcadas** revisa las vistas y láminas que marque en la lista. Cada lámina marcada incluye sus vistas colocadas. La lista muestra al principio solo láminas; desmarque **Solo láminas** para marcar vistas sueltas. Al abrir la herramienta, y con **Tomar selección de Revit**, se marcan las vistas, láminas y ventanas gráficas seleccionadas en Revit. Si no hay ninguna seleccionada, se conservan las marcas.
+- **Tipos de vista que incluir** limita las vistas revisadas: plantas de piso, de techo, estructurales y de área, secciones, alzados, detalles, vistas de diseño, leyendas, vistas 3D, la lámina misma y otras vistas. Por ejemplo, marque una lámina y deje solo **Plantas de piso** para no tocar sus leyendas ni detalles. **La lámina misma** cubre lo dibujado sobre la lámina, incluidas sus ventanas gráficas.
+- **Solo anotaciones propias de cada vista** está activa por defecto. Revisa solo los elementos que pertenecen a cada vista: etiquetas, textos, cotas, regiones y demás anotaciones. Si la desactiva, también entran los elementos de modelo visibles en esas vistas, como puertas o muros. Cambiar su tipo afecta a todo el proyecto, no solo a esas vistas. La revisión y la confirmación lo avisan en cada fila.
+- La columna **Vista** de la revisión indica a qué vista o lámina pertenece cada elemento. El buscador también filtra por ella.
 
 La configuración de ejemplo [configs/Cambio-CSRT.json](configs/Cambio-CSRT.json) cambia `CSRT_Habitaciongeneral : 2mm` por `CSRT_HabitacionStandar : 2.5mm` en la vista activa. No impone una condición al nombre de habitación: cambia todas las instancias compatibles del origen indicado dentro de ese alcance. Cargue la familia de destino en Revit antes de usarla.
 
@@ -60,7 +68,7 @@ Ejemplo: con **Incluir** `baño;accesible`, **Cualquiera** acepta un nombre que 
 
 ### Importar y exportar configuración
 
-**Exportar configuración** guarda un archivo JSON compartible con alcance, categoría por regla, orden, origen, destino y condiciones. **Importar configuración** reemplaza la configuración de la ventana y obliga a generar una nueva vista previa. Los tipos se resuelven en cada proyecto por categoría y nombres de familia/tipo; el ID de categoría incorporada evita depender del idioma visible de Revit.
+**Exportar configuración** guarda un archivo JSON compartible con alcance, categoría por regla, orden, origen, destino y condiciones. También guarda los tipos de vista, la opción de solo anotaciones y las vistas marcadas (`ViewKinds`, `ViewOwnedOnly` y `Views`, por identificador persistente). Al importar en otro proyecto, las vistas que no existen se quitan de la lista y se avisa cuántas eran. Los JSON anteriores sin estos campos se leen con todos los tipos de vista y con solo anotaciones activa. **Importar configuración** reemplaza la configuración de la ventana y obliga a generar una nueva vista previa. Los tipos se resuelven en cada proyecto por categoría y nombres de familia/tipo; el ID de categoría incorporada evita depender del idioma visible de Revit.
 
 El formato `kebimsky.type-rules` exporta la versión `2` y admite importar la versión `1`. Las reglas antiguas deducen su categoría cuando las familias cargadas permiten identificarla sin ambigüedad; en caso contrario debe elegirla antes de analizar o exportar. Los archivos malformados y versiones desconocidas se rechazan. Si el destino no está cargado, tiene coincidencias ambiguas o no es compatible con un elemento, la vista previa lo indica; la herramienta no carga familias automáticamente. El ejemplo CSRT se mantiene en versión 1 para comprobar esa compatibilidad.
 
@@ -83,6 +91,19 @@ Las vistas dependientes pueden compartir anotaciones con su vista principal. Si 
 ### Importar y exportar reglas de limpieza
 
 En **Reglas**, use **Exportar JSON** para compartir la lista y **Importar JSON** para reemplazarla. Tras importar, pulse **Analizar etiquetas** en la vista que quiere revisar. El formato `kebimsky.tag-cleanup-rules`, versión `1`, conserva el orden, los identificadores de categoría y los nombres exactos de familia y tipo. El [ejemplo de limpieza](configs/Limpieza-Etiquetas.json) combina dos reglas. Detecta etiquetas de puertas con interrogantes solos o huérfanas y etiquetas de barandas huérfanas.
+
+## Mover elementos
+
+1. Abra **Kebimsky → Elementos → Mover elementos**. La ventana queda abierta mientras trabaja en Revit.
+2. Escriba las dos distancias en metros, como se ve en pantalla. **Horizontal**: positivo mueve a la derecha y negativo a la izquierda. **Vertical**: positivo mueve hacia arriba y negativo hacia abajo. Por ejemplo, `-0.26` y `-0.209` mueven 0,26 m a la izquierda y 0,209 m hacia abajo. Se acepta punto o coma decimal.
+3. Seleccione los elementos en Revit y pulse **Mover selección**. El movimiento usa la vista activa: planta, sección, alzado, detalle, vista de diseño, leyenda o lámina. En una planta girada, «abajo» es abajo de la pantalla. En una sección, «abajo» es hacia cotas menores.
+4. Cada pulsación mueve de nuevo la selección. **Ctrl+Z** en Revit deshace un movimiento completo.
+5. Para guardar un desplazamiento, escriba un nombre y pulse **Guardar**. Al elegirlo en la lista se cargan sus valores. **Eliminar** quita el guardado elegido.
+6. **Exportar…** guarda en un JSON los valores actuales y la lista. **Importar…** añade los desplazamientos de un JSON (los de igual nombre se reemplazan) y carga sus valores.
+
+Al abrir la herramienta aparecen los últimos valores usados, cargados o escritos. La configuración se guarda en `%LOCALAPPDATA%\Kebimsky\Mover\desplazamientos.json`.
+
+No se mueven, y se informa cuántos son, los elementos bloqueados con chincheta y los miembros de un grupo cuyo grupo no está seleccionado. Si Revit muestra un error y se cancela, no se mueve ningún elemento. La ventana trabaja con el proyecto en el que se abrió: para usarla en otro proyecto, ciérrela y ábrala de nuevo.
 
 ## Comportamiento y límites
 

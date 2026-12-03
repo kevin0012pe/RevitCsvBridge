@@ -34,6 +34,23 @@ public sealed partial class ElementToolsService
             .OrderBy(t => t.Category).ThenBy(t => t.Family).ThenBy(t => t.Type).ToList();
     }
 
+    public List<TypeChangeViewChoice> GetViews()
+    {
+        EnsureContext();
+        var selected = SheetViewScope.SelectedViews(_document, _uiDocument.Selection.GetElementIds());
+        using var collector = new FilteredElementCollector(_document).OfClass(typeof(View));
+        return collector.Cast<View>().Where(view => SheetViewScope.IsCollectable(_document, view))
+            .Select(view => new TypeChangeViewChoice
+            {
+                UniqueId = view.UniqueId, Label = SheetViewScope.Label(view), Kind = SheetViewScope.Kind(view),
+                IsSheet = view is ViewSheet, PlacedViews = view is ViewSheet sheet ? sheet.GetAllPlacedViews().Count : 0,
+                Selected = selected.Contains(view.Id)
+            })
+            .OrderBy(view => view.IsSheet ? 0 : 1)
+            .ThenBy(view => view.Label, StringComparer.CurrentCultureIgnoreCase).ThenBy(view => view.UniqueId, StringComparer.Ordinal)
+            .ToList();
+    }
+
     public ElementTypeChoice? PickType()
     {
         EnsureContext();
@@ -77,7 +94,8 @@ public sealed partial class ElementToolsService
         var enabledRules = configuration.Rules.Where(rule => rule.Enabled).ToList();
         var categories = enabledRules.All(rule => rule.CategoryId.HasValue)
             ? new HashSet<long>(enabledRules.Select(rule => rule.CategoryId!.Value)) : null;
-        var elements = Collect(configuration.Scope, categories);
+        var elements = Collect(configuration, categories);
+        bool viewScope = TypeChangeConfiguration.UsesViewList(configuration.Scope);
         var types = TypeChangeCatalog.Load(_document).ToLookup(option => option.Choice.CategoryId);
         var rows = new List<ElementOperationRow>();
         foreach (var element in elements)
@@ -87,6 +105,7 @@ public sealed partial class ElementToolsService
             var row = NewRow(element, ChangeElementName(element, source), source.Choice.Category);
             rows.Add(row);
             row.Source = source.Label;
+            row.ViewName = OwnerViewName(element, viewScope);
             try
             {
                 if (element.GroupId != ElementId.InvalidElementId)
@@ -135,6 +154,12 @@ public sealed partial class ElementToolsService
                 row.Reason = DescribeRule(rule, values.TryGetValue(rule, out var read) ? read : null);
                 row.Warning = notice;
                 if (notice.Length > 0) row.Reason = notice + " " + row.Reason;
+                if (viewScope && !element.ViewSpecific)
+                {
+                    // The reviewed views only located it: a model element's type changes for the whole project.
+                    row.Warning = (row.Warning + " " + ModelElementNotice).Trim();
+                    row.Reason = ModelElementNotice + " " + row.Reason;
+                }
                 _changes.Add(new PlanEntry
                 {
                     Row = row, ElementUniqueId = element.UniqueId, TargetUniqueId = target.Definition.UniqueId,
@@ -218,11 +243,73 @@ public sealed partial class ElementToolsService
         return selected.Count;
     }
 
-    private List<Element> Collect(ElementToolScope scope, HashSet<long>? categories = null)
+    private const string ModelElementNotice = "Elemento de modelo: el cambio de tipo afecta a todo el proyecto, no solo a las vistas revisadas.";
+
+    private string OwnerViewName(Element element, bool viewScope)
     {
+        var ownerId = element is Viewport viewport ? viewport.SheetId : element.OwnerViewId;
+        if (ownerId != ElementId.InvalidElementId && _document.GetElement(ownerId) is View view) return SheetViewScope.Label(view);
+        return viewScope ? "Modelo (todo el proyecto)" : "";
+    }
+
+    /// <summary>Views of the sheet-based scopes, after the view-kind filter. Each sheet brings its placed views.</summary>
+    private List<View> ResolveScopeViews(TypeChangeConfiguration configuration)
+    {
+        IEnumerable<View> roots;
+        if (configuration.Scope == ElementToolScope.ActiveSheet)
+        {
+            if (_document.ActiveView is not ViewSheet sheet)
+                throw new InvalidOperationException("Abra una lámina en Revit para usar el alcance «Lámina activa».");
+            roots = new[] { sheet };
+        }
+        else
+        {
+            if (configuration.Views.Count == 0) throw new InvalidOperationException("Marque al menos una vista o lámina.");
+            roots = configuration.Views.Select(uniqueId => _document.GetElement(uniqueId) as View ??
+                throw new InvalidOperationException("Una de las vistas marcadas ya no existe. Actualice la lista de vistas."));
+        }
+        var kinds = configuration.ViewKinds.Count == 0 ? null : new HashSet<string>(configuration.ViewKinds, StringComparer.Ordinal);
+        var seen = new HashSet<ElementId>();
+        var result = new List<View>();
+        foreach (var root in roots)
+            foreach (var id in SheetViewScope.WithPlacedViews(root))
+            {
+                if (!seen.Add(id) || _document.GetElement(id) is not View view || !SheetViewScope.IsCollectable(_document, view)) continue;
+                if (kinds == null || kinds.Contains(SheetViewScope.Kind(view))) result.Add(view);
+            }
+        if (result.Count == 0)
+            throw new InvalidOperationException(kinds == null
+                ? "El alcance no contiene vistas que permitan recopilar elementos."
+                : "Ninguna vista del alcance es de los tipos de vista marcados.");
+        return result;
+    }
+
+    private List<Element> Collect(TypeChangeConfiguration configuration, HashSet<long>? categories = null)
+    {
+        var scope = configuration.Scope;
         if (categories != null && categories.Count == 0) return new List<Element>();
         IEnumerable<Element> elements;
-        if (scope == ElementToolScope.Selection)
+        if (TypeChangeConfiguration.UsesViewList(scope))
+        {
+            var found = new Dictionary<ElementId, Element>();
+            foreach (var view in ResolveScopeViews(configuration))
+            {
+                using var collector = new FilteredElementCollector(_document, view.Id);
+                collector.WhereElementIsNotElementType();
+                if (configuration.ViewOwnedOnly) collector.WherePasses(new ElementOwnerViewFilter(view.Id));
+                if (categories != null)
+                    collector.WherePasses(new ElementMulticategoryFilter(categories.Select(ElementIds.FromValue).ToList()));
+                foreach (var element in collector)
+                {
+                    if (found.ContainsKey(element.Id)) continue;
+                    found.Add(element.Id, element);
+                    if (found.Count > MaxElements) break;
+                }
+                if (found.Count > MaxElements) break;
+            }
+            elements = found.Values;
+        }
+        else if (scope == ElementToolScope.Selection)
             elements = _uiDocument.Selection.GetElementIds().Select(_document.GetElement).Where(e => e != null &&
                 (categories == null || (e.Category != null && categories.Contains(ElementIds.GetValue(e.Category.Id)))));
         else

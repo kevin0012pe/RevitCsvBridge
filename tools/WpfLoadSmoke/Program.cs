@@ -11,6 +11,7 @@ internal static class Program
     {
         ("Kebimsky.Views.TypeChangeWindow", "views/typechangewindow.xaml", "CategoryBox"),
         ("Kebimsky.Views.RoomTagCleanupWindow", "views/roomtagcleanupwindow.xaml", "PreviewGrid"),
+        ("Kebimsky.Views.MoveElementsWindow", "views/moveelementswindow.xaml", "PresetList"),
         ("Kebimsky.Views.RevitCsvBridgeView", "views/revitcsvbridgeview.xaml", null),
         ("Kebimsky.Views.ExportPreviewWindow", "views/exportpreviewwindow.xaml", "PreviewGrid"),
         ("Kebimsky.Views.ElementSelectorView", "views/elementselectorview.xaml", "GroupName"),
@@ -50,6 +51,7 @@ internal static class Program
                 {
                     "Kebimsky.Views.TypeChangeWindow" => new Session(),
                     "Kebimsky.Views.RoomTagCleanupWindow" => new CleanupSession(),
+                    "Kebimsky.Views.MoveElementsWindow" => new MoveSession(),
                     "Kebimsky.Views.ElementSelectorView" => CreateSelectorViewModel(target),
                     _ => null
                 };
@@ -140,10 +142,20 @@ internal static class Program
         public event EventHandler ContextChanged { add { } remove { } }
         public event EventHandler PreviewInvalidated { add { } remove { } }
         public Task<List<ElementTypeChoice>> GetTypesAsync() => Task.FromResult(new List<ElementTypeChoice>());
+        public Task<List<TypeChangeViewChoice>> GetViewsAsync() => Task.FromResult(new List<TypeChangeViewChoice>());
         public Task<List<ElementOperationRow>> PreviewAsync(TypeChangeConfiguration configuration) => throw new NotSupportedException();
         public Task<int> ApplyAsync(TypeChangeConfiguration configuration, IList<ElementOperationRow> rows) => throw new NotSupportedException();
         public Task<ElementTypeChoice> PickTypeAsync() => throw new NotSupportedException();
         public Task LocateAsync(string uniqueId) => throw new NotSupportedException();
+        public void Dispose() { }
+    }
+
+    private sealed class MoveSession : IMoveSession
+    {
+        public string DocumentTitle => "Prueba";
+        public bool IsAvailable => true;
+        public event EventHandler ContextChanged { add { } remove { } }
+        public Task<MoveResult> MoveAsync(double horizontalMeters, double verticalMeters) => throw new NotSupportedException();
         public void Dispose() { }
     }
 

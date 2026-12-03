@@ -1,9 +1,6 @@
 using Nice3point.Revit.Toolkit.External;
 using Kebimsky.Commands;
 using Autodesk.Revit.UI;
-using System.Windows.Media.Imaging;
-using System.Windows.Media;
-using System.Windows;
 
 namespace Kebimsky;
 
@@ -54,71 +51,36 @@ public class Application : ExternalApplication
             var data = new PushButtonData(commandName, "Parámetros\nCSV", typeof(Application).Assembly.Location, commandName);
             var button = (PushButton)panel.AddItem(data);
             button.ToolTip = "Exportar e importar parámetros mediante CSV y configuraciones JSON.";
-            button.Image = new BitmapImage(new Uri("pack://application:,,,/Kebimsky;component/Resources/Icons/RibbonIcon16.png", UriKind.Absolute));
-            button.LargeImage = new BitmapImage(new Uri("pack://application:,,,/Kebimsky;component/Resources/Icons/RibbonIcon32.png", UriKind.Absolute));
+            button.Image = RibbonIcons.Get("Csv", large: false);
+            button.LargeImage = RibbonIcons.Get("Csv");
         }
 
         var elementsPanel = Application.GetRibbonPanels(tabName).FirstOrDefault(item => item.Name == "Elementos")
             ?? Application.CreateRibbonPanel(tabName, "Elementos");
         AddElementButton<SelectElementsCommand>(elementsPanel, "Seleccionar\nelementos",
             "Seleccionar por alcance, categoría y parámetros. Combina grupos y aplica la selección nativa de Revit.",
-            false, SelectionIcon());
+            "Select");
         AddElementButton<ChangeElementTypeCommand>(elementsPanel, "Cambiar\nfamilia / tipo",
-            "Cambiar familias y tipos por reglas, revisar la vista previa e importar o exportar configuraciones JSON.", false);
+            "Cambiar familias y tipos por reglas, revisar la vista previa e importar o exportar configuraciones JSON.", "ChangeType");
         AddElementButton<CleanRoomTagsCommand>(elementsPanel, "Limpiar\netiquetas",
-            "Detectar y revisar etiquetas de cualquier categoría con interrogantes o referencias huérfanas en la vista activa.", true);
+            "Detectar y revisar etiquetas de cualquier categoría con interrogantes o referencias huérfanas en la vista activa.", "CleanTags");
+        AddElementButton<MoveElementsCommand>(elementsPanel, "Mover\nelementos",
+            "Mover la selección una distancia fija en la vista activa (planta, sección o alzado): izquierda/derecha y arriba/abajo, con desplazamientos guardados.",
+            "Move");
         var sheetsPanel = Application.GetRibbonPanels(tabName).FirstOrDefault(item => item.Name == "Planos")
             ?? Application.CreateRibbonPanel(tabName, "Planos");
         AddElementButton<Kebimsky.TitleBlocks.Commands.ChangeTitleBlockCommand>(sheetsPanel, "Cambiar\nmembrete",
-            "Cambiar el membrete conservando las casillas Sí/No de Conjunto y Datos, con respaldo y verificación.", false);
+            "Cambiar el membrete conservando las casillas Sí/No de Conjunto y Datos, con respaldo y verificación.", "TitleBlock");
     }
 
-    private static void AddElementButton<T>(RibbonPanel panel, string text, string description, bool cleanup, DrawingImage? icon = null)
+    private static void AddElementButton<T>(RibbonPanel panel, string text, string description, string icon)
         where T : IExternalCommand
     {
         var name = typeof(T).FullName!;
         if (panel.GetItems().Any(item => item.Name == name)) return;
         var button = (PushButton)panel.AddItem(new PushButtonData(name, text, typeof(Application).Assembly.Location, name));
         button.ToolTip = description;
-        button.Image = button.LargeImage = icon ?? ElementIcon(cleanup);
-    }
-
-    private static DrawingImage SelectionIcon()
-    {
-        var drawing = new DrawingGroup();
-        using (var context = drawing.Open())
-        {
-            context.DrawRoundedRectangle(new SolidColorBrush(System.Windows.Media.Color.FromRgb(23, 108, 154)),
-                null, new Rect(1, 1, 30, 30), 6, 6);
-            var pen = new Pen(Brushes.White, 1.8) { DashStyle = DashStyles.Dash };
-            context.DrawRoundedRectangle(null, pen, new Rect(6, 6, 18, 17), 2, 2);
-            context.DrawGeometry(Brushes.White, null, Geometry.Parse("M 13,12 L 27,22 L 21,22 L 23,27 L 20,28 L 17,23 L 13,27 Z"));
-        }
-        var image = new DrawingImage(drawing);
-        image.Freeze();
-        return image;
-    }
-
-    private static DrawingImage ElementIcon(bool cleanup)
-    {
-        var drawing = new DrawingGroup();
-        using (var context = drawing.Open())
-        {
-            var accent = cleanup ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(165, 62, 54)) : new SolidColorBrush(System.Windows.Media.Color.FromRgb(23, 108, 154));
-            context.DrawRoundedRectangle(accent, null, new Rect(1, 1, 30, 30), 6, 6);
-            var pen = new Pen(Brushes.White, 2.4) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-            if (cleanup)
-            {
-                context.DrawGeometry(null, pen, Geometry.Parse("M 10,11 C 10,5 22,5 22,11 C 22,15 16,15 16,20"));
-                context.DrawEllipse(Brushes.White, null, new System.Windows.Point(16, 25), 1.5, 1.5);
-            }
-            else
-            {
-                context.DrawGeometry(null, pen, Geometry.Parse("M 7,11 L 25,11 M 20,6 L 25,11 L 20,16 M 25,22 L 7,22 M 12,17 L 7,22 L 12,27"));
-            }
-        }
-        var image = new DrawingImage(drawing);
-        image.Freeze();
-        return image;
+        button.Image = RibbonIcons.Get(icon, large: false);
+        button.LargeImage = RibbonIcons.Get(icon);
     }
 }

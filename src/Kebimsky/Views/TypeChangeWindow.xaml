@@ -15,7 +15,7 @@
         </Style>
     </Window.Resources>
     <Grid Margin="18">
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel>
             <TextBlock Text="Cambiar familia y tipo" FontSize="25" FontWeight="SemiBold"/>
             <TextBlock Text="Configura por categoría, revisa los elementos y aplica solo los cambios marcados." Margin="0,5,0,10" TextWrapping="Wrap" Foreground="#536C7C"/>
@@ -25,9 +25,39 @@
         </Border>
         <DockPanel x:Name="Toolbar" Grid.Row="2" Margin="0,0,0,10">
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right"><Button Content="Actualizar catálogo" Click="RefreshTypesClick" ToolTip="Vuelve a leer los tipos y estilos disponibles en el proyecto."/><Button Content="Importar…" Click="ImportClick" ToolTip="Importar configuración JSON"/><Button Content="Exportar…" Click="ExportClick" ToolTip="Exportar configuración JSON"/></StackPanel>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="¿Dónde buscar?" Margin="0,0,10,0" VerticalAlignment="Center"/><ComboBox x:Name="ScopeBox" Width="185" SelectionChanged="ScopeChanged" DisplayMemberPath="Label" SelectedValuePath="Value"/></StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="¿Dónde buscar?" Margin="0,0,10,0" VerticalAlignment="Center"/><ComboBox x:Name="ScopeBox" Width="250" SelectionChanged="ScopeChanged" DisplayMemberPath="Label" SelectedValuePath="Value"/></StackPanel>
         </DockPanel>
-        <TabControl Grid.Row="3" x:Name="Tabs">
+        <Border x:Name="ViewScopePanel" Grid.Row="3" Visibility="Collapsed" Background="White" BorderBrush="#D9E1E8" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition x:Name="ViewListColumn" Width="*"/><ColumnDefinition x:Name="ViewGapColumn" Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <DockPanel x:Name="ViewListPanel">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <TextBlock x:Name="ViewCountText" DockPanel.Dock="Right" Margin="10,0,0,0" Foreground="#536C7C" FontSize="11"/>
+                        <TextBlock Text="VISTAS Y LÁMINAS · cada lámina incluye sus vistas colocadas" FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBox x:Name="ViewSearchBox" TextChanged="ViewFilterChanged" ToolTip="Buscar por número, nombre o tipo de vista"/>
+                        <CheckBox x:Name="OnlySheetsBox" Grid.Column="1" Content="Solo láminas" IsChecked="True" Margin="10,0,0,0" VerticalAlignment="Center" Checked="ViewFilterCheckChanged" Unchecked="ViewFilterCheckChanged"/>
+                    </Grid>
+                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="-3,3,0,-3">
+                        <StackPanel.Resources><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Padding" Value="9,3"/><Setter Property="MinHeight" Value="28"/></Style></StackPanel.Resources>
+                        <Button Content="Marcar listadas" Click="MarkViewsClick" ToolTip="Marca las vistas que muestra la lista con el filtro actual."/><Button Content="Desmarcar todas" Click="ClearViewsClick"/><Button x:Name="ReloadViewsButton" Content="Tomar selección de Revit" Click="ReloadViewsClick" ToolTip="Vuelve a leer las vistas y láminas del proyecto y marca las seleccionadas en Revit (también las ventanas gráficas de una lámina)."/>
+                    </StackPanel>
+                    <ListBox x:Name="ViewList" MinHeight="84" MaxHeight="130" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate><DataTemplate><CheckBox IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,1"><TextBlock TextTrimming="CharacterEllipsis"><Run Text="{Binding Label, Mode=OneWay}"/><Run Text="  ·  " Foreground="#8BA0AE"/><Run Text="{Binding Details, Mode=OneWay}" Foreground="#536C7C"/></TextBlock></CheckBox></DataTemplate></ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="TIPOS DE VISTA QUE INCLUIR" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                    <WrapPanel x:Name="ViewKindsPanel"/>
+                    <TextBlock x:Name="ViewScopeHintText" TextWrapping="Wrap" Foreground="#536C7C" Margin="0,6,0,0"/>
+                    <CheckBox x:Name="OwnedOnlyBox" IsChecked="True" Margin="0,8,0,3" FontWeight="SemiBold" Checked="ViewScopeOptionChanged" Unchecked="ViewScopeOptionChanged"><TextBlock Text="Solo anotaciones propias de cada vista (etiquetas, textos, cotas, regiones…)" TextWrapping="Wrap"/></CheckBox>
+                    <TextBlock x:Name="OwnedOnlyHintText" TextWrapping="Wrap" Foreground="#536C7C"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+        <TabControl Grid.Row="4" x:Name="Tabs">
             <TabItem Header="1 · Configurar cambio">
                 <Grid Margin="12">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="210"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -81,13 +111,13 @@
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <Grid Margin="0,0,0,8">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="170"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <TextBox x:Name="SearchBox" TextChanged="ResultFilterChanged" ToolTip="Buscar por ID, categoría, familia, tipo, habitación o motivo" Margin="0,0,10,0"/>
+                        <TextBox x:Name="SearchBox" TextChanged="ResultFilterChanged" ToolTip="Buscar por ID, categoría, vista, familia, tipo, habitación o motivo" Margin="0,0,10,0"/>
                         <ComboBox x:Name="ResultStateBox" Grid.Column="1" SelectionChanged="ResultStateChanged" ToolTip="Filtrar por estado"/>
                         <CheckBox x:Name="OnlySelectedBox" Grid.Column="2" Content="Mostrar solo marcados" Margin="16,0,0,0" VerticalAlignment="Center" Checked="ResultCheckChanged" Unchecked="ResultCheckChanged"/>
                     </Grid>
                     <DockPanel Grid.Row="1" Margin="0,0,0,5">
                         <WrapPanel DockPanel.Dock="Right"><Button Content="Marcar visibles" Click="SelectAllClick"/><Button Content="Desmarcar visibles" Click="SelectNoneClick"/><Button x:Name="LocateButton" Content="Localizar en Revit" Click="LocateClick" IsEnabled="False"/></WrapPanel>
-                        <StackPanel VerticalAlignment="Center"><TextBlock x:Name="ResultCountText" FontWeight="SemiBold"/><TextBlock Text="Buscar: ID, familia, tipo, habitación…" Foreground="#536C7C" FontSize="11"/></StackPanel>
+                        <StackPanel VerticalAlignment="Center"><TextBlock x:Name="ResultCountText" FontWeight="SemiBold"/><TextBlock Text="Buscar: ID, vista, familia, tipo, habitación…" Foreground="#536C7C" FontSize="11"/></StackPanel>
                     </DockPanel>
                     <TextBlock Grid.Row="2" Text="Los filtros solo cambian lo que ves. Se aplican todas las filas marcadas, incluso las ocultas por un filtro." TextWrapping="Wrap" Foreground="#536C7C" Margin="0,0,0,8"/>
                     <DataGrid x:Name="PreviewGrid" Grid.Row="3" SelectionMode="Extended" SelectionChanged="ResultSelectionChanged">
@@ -97,6 +127,7 @@
                             <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="75" IsReadOnly="True"/>
                             <DataGridTextColumn Header="Estado" Binding="{Binding Status}" Width="100" IsReadOnly="True"/>
                             <DataGridTextColumn Header="Categoría" Binding="{Binding Category}" Width="130" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="Vista" Binding="{Binding ViewName}" Width="150" IsReadOnly="True"/>
                             <DataGridTextColumn Header="Habitación" Binding="{Binding RoomName}" Width="120" IsReadOnly="True"/>
                             <DataGridTextColumn Header="Origen" Binding="{Binding Source}" Width="180" IsReadOnly="True"/>
                             <DataGridTextColumn Header="Destino" Binding="{Binding Destination}" Width="180" IsReadOnly="True"/>
@@ -109,7 +140,7 @@
                 </Grid>
             </TabItem>
         </TabControl>
-        <TextBlock x:Name="StatusText" Grid.Row="4" Text="Cargando tipos y estilos del proyecto…" Margin="3,10,3,7" TextWrapping="Wrap"/>
-        <DockPanel Grid.Row="5"><StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button x:Name="CloseButton" Content="Cerrar" Click="CloseClick"/><Button x:Name="PreviewButton" Content="Actualizar / revisar cambios →" Click="PreviewClick" ToolTip="Analiza la vista o selección actual de Revit y reemplaza la revisión anterior."/><Button x:Name="ApplyButton" Content="Aplicar cambios marcados…" Click="ApplyClick" IsEnabled="False" Background="#176C9A" Foreground="White" FontWeight="SemiBold"/></StackPanel></DockPanel>
+        <TextBlock x:Name="StatusText" Grid.Row="5" Text="Cargando tipos y estilos del proyecto…" Margin="3,10,3,7" TextWrapping="Wrap"/>
+        <DockPanel Grid.Row="6"><StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button x:Name="CloseButton" Content="Cerrar" Click="CloseClick"/><Button x:Name="PreviewButton" Content="Actualizar / revisar cambios →" Click="PreviewClick" ToolTip="Analiza la vista o selección actual de Revit y reemplaza la revisión anterior."/><Button x:Name="ApplyButton" Content="Aplicar cambios marcados…" Click="ApplyClick" IsEnabled="False" Background="#176C9A" Foreground="White" FontWeight="SemiBold"/></StackPanel></DockPanel>
     </Grid>
 </Window>

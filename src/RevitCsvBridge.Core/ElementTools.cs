@@ -7,7 +7,8 @@ using Newtonsoft.Json;
 
 namespace RevitCsvBridge.Core
 {
-    public enum ElementToolScope { ActiveView, Selection, Project }
+    // Values are stored as numbers in JSON: append new scopes at the end.
+    public enum ElementToolScope { ActiveView, Selection, Project, ActiveSheet, SelectedViews }
     public enum RuleField { RoomName, RoomNumber, RoomDepartment, ElementName, InstanceParameter, TypeParameter }
 
     public sealed class TypeChangeConfiguration
@@ -20,6 +21,66 @@ namespace RevitCsvBridge.Core
         public ElementToolScope Scope { get; set; } = ElementToolScope.ActiveView;
         [JsonProperty(Required = Required.Always)]
         public List<TypeChangeRule> Rules { get; set; } = new List<TypeChangeRule>();
+        /// <summary>Lámina activa / vistas marcadas: Revit view kinds to include (TypeChangeViewKinds keys). Empty = all.</summary>
+        [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+        public List<string> ViewKinds { get; set; } = new List<string>();
+        /// <summary>Lámina activa / vistas marcadas: only elements owned by each view (tags, text, dimensions…).</summary>
+        public bool ViewOwnedOnly { get; set; } = true;
+        /// <summary>Vistas y láminas marcadas: persistent view UniqueIds. A sheet includes its placed views.</summary>
+        [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+        public List<string> Views { get; set; } = new List<string>();
+
+        public static bool UsesViewList(ElementToolScope scope) =>
+            scope == ElementToolScope.ActiveSheet || scope == ElementToolScope.SelectedViews;
+    }
+
+    /// <summary>View kinds keyed by Revit's ViewType names, which do not depend on the display language.</summary>
+    public static class TypeChangeViewKinds
+    {
+        public const string Sheet = "DrawingSheet";
+        public const string Other = "Other";
+        public static readonly IReadOnlyList<KeyValuePair<string, string>> All = new[]
+        {
+            new KeyValuePair<string, string>("FloorPlan", "Plantas de piso"),
+            new KeyValuePair<string, string>("CeilingPlan", "Plantas de techo"),
+            new KeyValuePair<string, string>("EngineeringPlan", "Plantas estructurales"),
+            new KeyValuePair<string, string>("AreaPlan", "Plantas de área"),
+            new KeyValuePair<string, string>("Section", "Secciones"),
+            new KeyValuePair<string, string>("Elevation", "Alzados"),
+            new KeyValuePair<string, string>("Detail", "Detalles"),
+            new KeyValuePair<string, string>("DraftingView", "Vistas de diseño"),
+            new KeyValuePair<string, string>("Legend", "Leyendas"),
+            new KeyValuePair<string, string>("ThreeD", "Vistas 3D"),
+            new KeyValuePair<string, string>(Sheet, "La lámina misma"),
+            new KeyValuePair<string, string>(Other, "Otras vistas")
+        };
+
+        public static bool IsKnown(string key) => All.Any(kind => kind.Key == key);
+        public static string Normalize(string viewType) => IsKnown(viewType) ? viewType : Other;
+        public static string Label(string key) => All.FirstOrDefault(kind => kind.Key == key).Value ?? key;
+    }
+
+    public sealed class TypeChangeViewChoice : INotifyPropertyChanged
+    {
+        private bool _selected;
+        public string UniqueId { get; set; } = "";
+        public string Label { get; set; } = "";
+        public string Kind { get; set; } = TypeChangeViewKinds.Other;
+        public bool IsSheet { get; set; }
+        /// <summary>Views placed on a sheet; zero for other views.</summary>
+        public int PlacedViews { get; set; }
+        public string Details => IsSheet ? PlacedViews + (PlacedViews == 1 ? " vista colocada" : " vistas colocadas") : TypeChangeViewKinds.Label(Kind);
+        public bool Selected
+        {
+            get => _selected;
+            set
+            {
+                if (_selected == value) return;
+                _selected = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Selected)));
+            }
+        }
+        public event PropertyChangedEventHandler PropertyChanged;
     }
 
     public sealed class TypeChangeRule
@@ -126,6 +187,7 @@ namespace RevitCsvBridge.Core
     {
         public const int MaxRules = 256;
         public const int MaxTerms = 256;
+        public const int MaxViews = 10000;
         public const long MaxBytes = 4 * 1024 * 1024;
 
         public static void Validate(TypeChangeConfiguration configuration)
@@ -137,6 +199,15 @@ namespace RevitCsvBridge.Core
             Validation.Require(Enum.IsDefined(typeof(ElementToolScope), configuration.Scope), "Ámbito no válido.");
             Validation.Require(configuration.Rules != null && configuration.Rules.Count <= MaxRules,
                 "La configuración debe contener una lista de hasta 256 reglas.");
+            Validation.Require(configuration.ViewKinds != null && configuration.ViewKinds.Count <= TypeChangeViewKinds.All.Count &&
+                configuration.ViewKinds.All(kind => kind != null && TypeChangeViewKinds.IsKnown(kind)) &&
+                configuration.ViewKinds.Distinct(StringComparer.Ordinal).Count() == configuration.ViewKinds.Count,
+                "Tipos de vista no válidos o repetidos.");
+            Validation.Require(configuration.Views != null && configuration.Views.Count <= MaxViews,
+                "La configuración admite hasta 10 000 vistas o láminas marcadas.");
+            foreach (var view in configuration.Views) Text(view, "Identificador de vista", false);
+            Validation.Require(configuration.Views.Distinct(StringComparer.Ordinal).Count() == configuration.Views.Count,
+                "La lista de vistas contiene identificadores repetidos.");
             foreach (var rule in configuration.Rules)
             {
                 Validation.Require(rule != null, "La configuración contiene una regla nula.");
@@ -246,5 +317,6 @@ namespace RevitCsvBridge.Core
         public string Status { get; set; } = "";
         public string Reason { get; set; } = "";
         public string Warning { get; set; } = "";
+        public string ViewName { get; set; } = "";
     }
 }

@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Threading;
 using Autodesk.Revit.DB;
-using Autodesk.Revit.DB.Electrical;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Selection;
 using Kebimsky.ViewModels;
@@ -34,22 +33,11 @@ internal sealed class RevitElementSelectorService : IElementSelectorService
             ? _document.GetElement(scopeViewUniqueId) as View ?? uiDocument.ActiveView
             : uiDocument.ActiveView;
         _activeSheet = _activeView as ViewSheet;
-        var initiallySelected = new HashSet<ElementId>();
-        foreach (var id in uiDocument.Selection.GetElementIds())
-        {
-            switch (_document.GetElement(id))
-            {
-                case View view: initiallySelected.Add(view.Id); break;
-                case Viewport viewport: initiallySelected.Add(viewport.ViewId); break;
-                case ScheduleSheetInstance schedule: initiallySelected.Add(schedule.ScheduleId); break;
-                case PanelScheduleSheetInstance panel: initiallySelected.Add(panel.ScheduleId); break;
-            }
-        }
+        var initiallySelected = SheetViewScope.SelectedViews(_document, uiDocument.Selection.GetElementIds());
 
         using var collector = new FilteredElementCollector(_document).OfClass(typeof(View));
         _views = collector.Cast<View>()
-            .Where(view => !view.IsTemplate && view is not ViewSheet { IsPlaceholder: true } &&
-                FilteredElementCollector.IsViewValidForElementIteration(_document, view.Id))
+            .Where(view => SheetViewScope.IsCollectable(_document, view))
             .ToDictionary(view => view.Id);
         Views = _views.Values.Select(view => new SelectionView(
             ElementIds.GetValue(view.Id), ViewLabel(view), initiallySelected.Contains(view.Id), view.UniqueId))
@@ -351,13 +339,8 @@ internal sealed class RevitElementSelectorService : IElementSelectorService
         }
     }
 
-    private IEnumerable<ElementId> IncludePlacedViews(View view)
-    {
-        if (_views.ContainsKey(view.Id)) yield return view.Id;
-        if (view is ViewSheet sheet)
-            foreach (var viewId in sheet.GetAllPlacedViews())
-                if (_views.ContainsKey(viewId)) yield return viewId;
-    }
+    private IEnumerable<ElementId> IncludePlacedViews(View view) =>
+        SheetViewScope.WithPlacedViews(view).Where(_views.ContainsKey);
 
     private static ElementMulticategoryFilter? TryCreateCategoryFilter(ICollection<ElementId> categoryIds)
     {
@@ -382,8 +365,7 @@ internal sealed class RevitElementSelectorService : IElementSelectorService
         public bool AllowReference(Reference reference, XYZ position) => false;
     }
 
-    private static string ViewLabel(View view) =>
-        view is ViewSheet sheet ? sheet.SheetNumber + " · " + sheet.Name : view.Title;
+    private static string ViewLabel(View view) => SheetViewScope.Label(view);
 
     private void EnsureContext()
     {

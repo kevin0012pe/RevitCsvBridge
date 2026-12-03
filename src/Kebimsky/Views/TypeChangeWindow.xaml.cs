@@ -34,6 +34,9 @@ public partial class TypeChangeWindow : Window
     private List<ElementOperationRow> _rows = new();
     private List<ElementTypeChoice> _types = new();
     private List<Choice<long>> _categories = new();
+    private List<TypeChangeViewChoice> _views = new();
+    private ICollectionView? _viewView;
+    private readonly List<CheckBox> _kindBoxes = new();
     private ICollectionView? _resultView;
     private TypeChangeRule? _current;
     private bool _loading = true;
@@ -56,9 +59,20 @@ public partial class TypeChangeWindow : Window
         {
             new Choice<ElementToolScope>(ElementToolScope.ActiveView, "Vista activa"),
             new Choice<ElementToolScope>(ElementToolScope.Selection, "Selección actual"),
+            new Choice<ElementToolScope>(ElementToolScope.ActiveSheet, "Lámina activa con sus vistas"),
+            new Choice<ElementToolScope>(ElementToolScope.SelectedViews, "Vistas y láminas marcadas"),
             new Choice<ElementToolScope>(ElementToolScope.Project, "Proyecto completo")
         };
         ScopeBox.SelectedValue = _configuration.Scope;
+        foreach (var kind in TypeChangeViewKinds.All)
+        {
+            var box = new CheckBox { Content = kind.Value, Tag = kind.Key, IsChecked = true, Margin = new Thickness(0, 2, 14, 2) };
+            box.Checked += ViewScopeOptionChanged;
+            box.Unchecked += ViewScopeOptionChanged;
+            _kindBoxes.Add(box);
+            ViewKindsPanel.Children.Add(box);
+        }
+        SetViews(new List<TypeChangeViewChoice>());
         ResultStateBox.ItemsSource = new[] { "Todos", "Por cambiar", "Sin cambios", "Omitido", "Error", "Cambiado" };
         ResultStateBox.SelectedIndex = 0;
         EditorPanel.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler(EditorTextChanged));
@@ -69,6 +83,7 @@ public partial class TypeChangeWindow : Window
         _session.PreviewInvalidated += SessionPreviewInvalidated;
         _loading = false;
         RebuildRuleList(0);
+        LoadViewScope();
         UpdateContext();
         UpdateResultCounts();
     }
@@ -80,6 +95,8 @@ public partial class TypeChangeWindow : Window
         await RunAsync("Cargando tipos y estilos del proyecto…", async () =>
         {
             await LoadTypesAsync();
+            if (_closed) return;
+            await LoadViewsAsync();
             if (_closed) return;
             InferCategories();
             if (_configuration.Rules[0].CategoryId == null)
@@ -365,7 +382,153 @@ public partial class TypeChangeWindow : Window
     {
         if (_loading) return;
         _configuration.Scope = ScopeBox.SelectedValue is ElementToolScope scope ? scope : ElementToolScope.ActiveView;
+        UpdateViewScopePanel();
         InvalidatePreview();
+    }
+
+    // ---- Lámina activa / vistas marcadas ----
+
+    /// <summary>Reads views from Revit. Views selected in Revit replace the marks; otherwise the marks are kept.</summary>
+    private async Task<int> LoadViewsAsync()
+    {
+        var catalog = await _session.GetViewsAsync();
+        if (_closed) return 0;
+        int fromRevit = catalog.Count(view => view.Selected);
+        if (fromRevit == 0)
+        {
+            var kept = new HashSet<string>(_configuration.Views, StringComparer.Ordinal);
+            foreach (var view in catalog) view.Selected = kept.Contains(view.UniqueId);
+        }
+        SetViews(catalog);
+        if (catalog.Any(view => view.Selected && !view.IsSheet)) OnlySheetsBox.IsChecked = false;
+        ReadViewScope();
+        return fromRevit;
+    }
+
+    private void SetViews(List<TypeChangeViewChoice> views)
+    {
+        foreach (var view in _views) view.PropertyChanged -= ViewPropertyChanged;
+        _views = views;
+        foreach (var view in _views) view.PropertyChanged += ViewPropertyChanged;
+        _viewView = CollectionViewSource.GetDefaultView(_views);
+        _viewView.Filter = FilterView;
+        ViewList.ItemsSource = _viewView;
+        UpdateViewCount();
+    }
+
+    /// <summary>Marks the configured views that exist in this project; returns how many were not found.</summary>
+    private int ApplyConfiguredViews()
+    {
+        var wanted = new HashSet<string>(_configuration.Views, StringComparer.Ordinal);
+        bool loading = _loading;
+        _loading = true;
+        try { foreach (var view in _views) view.Selected = wanted.Contains(view.UniqueId); }
+        finally { _loading = loading; }
+        int missing = wanted.Count(id => !_views.Any(view => view.UniqueId == id));
+        if (_views.Any(view => view.Selected && !view.IsSheet)) OnlySheetsBox.IsChecked = false;
+        return _views.Count == 0 ? 0 : missing;
+    }
+
+    private void LoadViewScope()
+    {
+        bool loading = _loading;
+        _loading = true;
+        try
+        {
+            var kinds = new HashSet<string>(_configuration.ViewKinds, StringComparer.Ordinal);
+            foreach (var box in _kindBoxes) box.IsChecked = kinds.Count == 0 || kinds.Contains((string)box.Tag);
+            OwnedOnlyBox.IsChecked = _configuration.ViewOwnedOnly;
+        }
+        finally { _loading = loading; }
+        UpdateViewScopePanel();
+    }
+
+    private void ReadViewScope()
+    {
+        if (_views.Count > 0) _configuration.Views = _views.Where(view => view.Selected).Select(view => view.UniqueId).ToList();
+        var checkedKinds = _kindBoxes.Where(box => box.IsChecked == true).Select(box => (string)box.Tag).ToList();
+        // All kinds marked is stored as "no filter", so new kinds of view are not silently excluded.
+        _configuration.ViewKinds = checkedKinds.Count == _kindBoxes.Count ? new List<string>() : checkedKinds;
+        _configuration.ViewOwnedOnly = OwnedOnlyBox.IsChecked == true;
+        UpdateViewCount();
+        UpdateViewScopePanel();
+    }
+
+    private void UpdateViewScopePanel()
+    {
+        if (ViewScopePanel == null) return;
+        var scope = _configuration.Scope;
+        bool list = scope == ElementToolScope.SelectedViews;
+        ViewScopePanel.Visibility = TypeChangeConfiguration.UsesViewList(scope) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        ViewListPanel.Visibility = list ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        ViewListColumn.Width = list ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        ViewGapColumn.Width = new GridLength(list ? 16 : 0);
+        int kinds = _kindBoxes.Count(box => box.IsChecked == true);
+        ViewScopeHintText.Text = (list
+                ? "Se revisan las vistas marcadas y las colocadas en cada lámina marcada."
+                : "Se usa la lámina abierta en Revit al pulsar Actualizar, con sus vistas colocadas.") + " " +
+            (kinds == 0 ? "Marca al menos un tipo de vista." :
+                kinds == _kindBoxes.Count ? "Se incluyen todos los tipos de vista." : kinds == 1 ? "Solo 1 tipo de vista." : $"Solo {kinds} tipos de vista.");
+        OwnedOnlyHintText.Text = OwnedOnlyBox.IsChecked == true
+            ? "Solo se cambian elementos que pertenecen a esas vistas. Las puertas, muros y demás elementos de modelo no entran."
+            : "También entran elementos de modelo visibles en esas vistas (puertas, muros…). Cambiar su tipo afecta a todo el proyecto, no solo a esas vistas.";
+        OwnedOnlyHintText.Foreground = new SolidColorBrush(OwnedOnlyBox.IsChecked == true ? Color.FromRgb(83, 108, 124) : Color.FromRgb(156, 90, 0));
+    }
+
+    private bool FilterView(object item)
+    {
+        if (item is not TypeChangeViewChoice view) return false;
+        if (OnlySheetsBox.IsChecked == true && !view.IsSheet) return false;
+        string query = TypeRuleEngine.Normalize(ViewSearchBox.Text);
+        return query.Length == 0 ||
+            TypeRuleEngine.Normalize(view.Label + " " + view.Details).IndexOf(query, StringComparison.Ordinal) >= 0;
+    }
+
+    private void UpdateViewCount()
+    {
+        if (ViewCountText == null) return;
+        int marked = _views.Count(view => view.Selected);
+        int visible = _viewView?.Cast<TypeChangeViewChoice>().Count() ?? 0;
+        int hidden = _views.Count(view => view.Selected && !FilterView(view));
+        ViewCountText.Text = $"{marked} marcadas · {visible} de {_views.Count} en la lista" + (hidden > 0 ? $" · {hidden} marcadas ocultas" : "");
+        ViewCountText.ToolTip = hidden > 0 ? "Hay vistas marcadas que el filtro de la lista no muestra; también se revisan." : null;
+    }
+
+    private void ViewPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(TypeChangeViewChoice.Selected) || _loading || _closed) return;
+        ReadViewScope();
+        InvalidatePreview();
+    }
+    private void ViewFilterChanged(object sender, TextChangedEventArgs e) { _viewView?.Refresh(); UpdateViewCount(); }
+    private void ViewFilterCheckChanged(object sender, RoutedEventArgs e) { _viewView?.Refresh(); UpdateViewCount(); }
+    private void ViewScopeOptionChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        ReadViewScope();
+        InvalidatePreview();
+    }
+    private void MarkViewsClick(object sender, RoutedEventArgs e) => MarkViews(_viewView?.Cast<TypeChangeViewChoice>().ToList() ?? new List<TypeChangeViewChoice>(), true);
+    private void ClearViewsClick(object sender, RoutedEventArgs e) => MarkViews(_views, false);
+    private void MarkViews(IEnumerable<TypeChangeViewChoice> views, bool selected)
+    {
+        if (_busy) return;
+        _loading = true;
+        try { foreach (var view in views) view.Selected = selected; }
+        finally { _loading = false; }
+        ReadViewScope();
+        InvalidatePreview();
+    }
+    private async void ReloadViewsClick(object sender, RoutedEventArgs e)
+    {
+        await RunAsync("Leyendo vistas y láminas del proyecto…", async () =>
+        {
+            int fromRevit = await LoadViewsAsync();
+            if (_closed) return;
+            InvalidatePreview(fromRevit > 0
+                ? $"Se marcaron {fromRevit} vistas o láminas seleccionadas en Revit. Actualiza la revisión."
+                : "No hay vistas, láminas ni ventanas gráficas seleccionadas en Revit; se conservan las marcas.");
+        });
     }
     private void RuleSelected(object sender, SelectionChangedEventArgs e)
     {
@@ -413,10 +576,15 @@ public partial class TypeChangeWindow : Window
             _loading = true;
             ScopeBox.SelectedValue = _configuration.Scope;
             _loading = false;
+            int missingViews = ApplyConfiguredViews();
+            LoadViewScope();
+            ReadViewScope();
             RebuildRuleList(0);
-            InvalidatePreview(unresolved == 0
+            string message = unresolved == 0
                 ? "Configuración importada. Revisa las reglas y actualiza los resultados."
-                : $"Configuración importada. Selecciona la categoría de {unresolved} cambios; sus nombres originales se conservaron.");
+                : $"Configuración importada. Selecciona la categoría de {unresolved} cambios; sus nombres originales se conservaron.";
+            if (missingViews > 0) message += $" {missingViews} vistas o láminas marcadas no existen en este proyecto y se quitaron de la lista.";
+            InvalidatePreview(message);
         }
         catch (Exception error) { ShowError(error); }
     }
@@ -438,6 +606,12 @@ public partial class TypeChangeWindow : Window
         _configuration.Version = 2;
         TypeChangeStore.Validate(_configuration);
         if (!_configuration.Rules.Any(rule => rule.Enabled)) throw new InvalidOperationException("Activa al menos un cambio antes de revisar.");
+        if (TypeChangeConfiguration.UsesViewList(_configuration.Scope))
+        {
+            if (_kindBoxes.All(box => box.IsChecked != true)) throw new InvalidOperationException("Marca al menos un tipo de vista que incluir.");
+            if (_configuration.Scope == ElementToolScope.SelectedViews && _configuration.Views.Count == 0)
+                throw new InvalidOperationException("Marca al menos una vista o lámina en la lista.");
+        }
         foreach (var rule in _configuration.Rules.Where(rule => rule.Enabled))
         {
             if (!_categories.Any(category => category.Value == rule.CategoryId))
@@ -577,7 +751,7 @@ public partial class TypeChangeWindow : Window
         if (state != "Todos" && row.Status != state) return false;
         string query = TypeRuleEngine.Normalize(SearchBox.Text);
         if (query.Length == 0) return true;
-        return TypeRuleEngine.Normalize(string.Join(" ", row.Id, row.Category, row.ElementName, row.RoomName,
+        return TypeRuleEngine.Normalize(string.Join(" ", row.Id, row.Category, row.ViewName, row.ElementName, row.RoomName,
             row.Source, row.Destination, row.Rule, row.Status, row.Reason)).IndexOf(query, StringComparison.Ordinal) >= 0;
     }
     private void ResultFilterChanged(object sender, TextChangedEventArgs e) { if (!_loading) RefreshResults(); }
@@ -645,7 +819,8 @@ public partial class TypeChangeWindow : Window
     private void UpdateControls()
     {
         if (Tabs == null || ApplyButton == null) return;
-        Tabs.IsEnabled = Toolbar.IsEnabled = !_busy;
+        Tabs.IsEnabled = Toolbar.IsEnabled = ViewScopePanel.IsEnabled = !_busy;
+        ReloadViewsButton.IsEnabled = !_busy && _session.IsAvailable;
         CloseButton.IsEnabled = !_busy;
         PreviewButton.IsEnabled = !_busy && _initialized && _session.IsAvailable;
         ApplyButton.IsEnabled = !_busy && _previewValid && _session.IsAvailable &&
@@ -687,6 +862,7 @@ public partial class TypeChangeWindow : Window
         _session.ContextChanged -= SessionContextChanged;
         _session.PreviewInvalidated -= SessionPreviewInvalidated;
         foreach (var row in _rows) row.PropertyChanged -= RowPropertyChanged;
+        foreach (var view in _views) view.PropertyChanged -= ViewPropertyChanged;
         _session.Dispose();
     }
     private void CloseClick(object sender, RoutedEventArgs e) => Close();

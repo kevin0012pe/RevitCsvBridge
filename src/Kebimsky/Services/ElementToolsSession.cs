@@ -10,13 +10,14 @@ using RevitCsvBridge.Core;
 namespace Kebimsky.Services;
 
 /// <summary>Serializes modeless requests through one Revit ExternalEvent, bound to one document.</summary>
-internal sealed class ElementToolsSession : ITypeChangeSession, ITagCleanupSession, IExternalEventHandler
+internal sealed class ElementToolsSession : ITypeChangeSession, ITagCleanupSession, IMoveSession, IExternalEventHandler
 {
     private readonly UIApplication _application;
     private readonly Document _document;
     private readonly ElementToolsService _service;
     private readonly ExternalEvent _event;
     private readonly bool _usesActiveView;
+    private readonly string? _eventName;
     private ElementId? _activeViewId;
     private Action? _pending;
     private Action<Exception>? _reject;
@@ -25,9 +26,10 @@ internal sealed class ElementToolsSession : ITypeChangeSession, ITagCleanupSessi
     private bool _hasPreview;
     private int _revision;
 
-    public ElementToolsSession(UIApplication application, bool usesActiveView)
+    public ElementToolsSession(UIApplication application, bool usesActiveView, string? eventName = null)
     {
         _application = application;
+        _eventName = eventName;
         var uiDocument = application.ActiveUIDocument ?? throw new InvalidOperationException("Abre un proyecto editable.");
         _document = uiDocument.Document;
         _service = new ElementToolsService(uiDocument);
@@ -74,6 +76,8 @@ internal sealed class ElementToolsSession : ITypeChangeSession, ITagCleanupSessi
     }
 
     public Task<List<ElementTypeChoice>> GetTypesAsync() => Enqueue(() => _service.GetTypes());
+
+    public Task<List<TypeChangeViewChoice>> GetViewsAsync() => Enqueue(() => _service.GetViews());
 
     Task<List<ElementTypeChoice>> ITagCleanupSession.GetTypesAsync() => Enqueue(() => _service.GetTagTypes());
 
@@ -128,6 +132,9 @@ internal sealed class ElementToolsSession : ITypeChangeSession, ITagCleanupSessi
             return _service.ApplyCleanup(snapshot, selected);
         });
     }
+
+    public Task<MoveResult> MoveAsync(double horizontalMeters, double verticalMeters) =>
+        Enqueue(() => _service.MoveSelection(horizontalMeters, verticalMeters));
 
     public Task<ElementTypeChoice?> PickTypeAsync() => Enqueue(() => _service.PickType());
 
@@ -195,7 +202,7 @@ internal sealed class ElementToolsSession : ITypeChangeSession, ITagCleanupSessi
         finally { _executing = false; }
     }
 
-    public string GetName() => _usesActiveView ? "Kebimsky · Limpiar etiquetas" : "Kebimsky · Cambiar familias y tipos";
+    public string GetName() => _eventName ?? (_usesActiveView ? "Kebimsky · Limpiar etiquetas" : "Kebimsky · Cambiar familias y tipos");
 
     public void Dispose()
     {

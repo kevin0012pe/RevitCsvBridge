@@ -17,6 +17,7 @@ public sealed class ElementToolsService : ITypeChangeSession, ITagCleanupSession
     public event EventHandler? ContextChanged;
     public event EventHandler? PreviewInvalidated;
     public int GetTypesCalls { get; private set; }
+    public int GetViewsCalls { get; private set; }
     public int ChangePreviewCalls { get; private set; }
     public int CleanupPreviewCalls { get; private set; }
     public TypeChangeConfiguration? LastConfiguration { get; private set; }
@@ -31,6 +32,20 @@ public sealed class ElementToolsService : ITypeChangeSession, ITagCleanupSession
     {
         GetTypesCalls++;
         return Task.FromResult(GetTypes());
+    }
+
+    public Task<List<TypeChangeViewChoice>> GetViewsAsync()
+    {
+        GetViewsCalls++;
+        // The first sheet arrives pre-marked, as if its sheet were selected in Revit's project browser.
+        return Task.FromResult(new List<TypeChangeViewChoice>
+        {
+            new() { UniqueId = "sheet-a101", Label = "A101 · Plantas generales", Kind = TypeChangeViewKinds.Sheet, IsSheet = true, PlacedViews = 3, Selected = GetViewsCalls == 1 },
+            new() { UniqueId = "sheet-a102", Label = "A102 · Cortes", Kind = TypeChangeViewKinds.Sheet, IsSheet = true, PlacedViews = 1 },
+            new() { UniqueId = "plan-n01", Label = "Planta N01", Kind = "FloorPlan" },
+            new() { UniqueId = "legend-1", Label = "Leyenda puertas", Kind = "Legend" },
+            new() { UniqueId = "section-1", Label = "Sección 1", Kind = "Section" }
+        });
     }
 
     public Task<List<ElementOperationRow>> PreviewAsync(TypeChangeConfiguration configuration)
@@ -100,7 +115,7 @@ public sealed class ElementToolsService : ITypeChangeSession, ITagCleanupSession
         };
         return new List<ElementOperationRow>
         {
-            new() { Selected = true, Id = "123456", UniqueId = "tag-1", Category = category, ElementName = "Etiqueta de habitación", RoomName = "BAÑO ACCESIBLE",
+            new() { Selected = true, Id = "123456", UniqueId = "tag-1", Category = category, ViewName = "Planta N01 (lámina A101)", ElementName = "Etiqueta de habitación", RoomName = "BAÑO ACCESIBLE",
                 Source = "CSRT_Habitaciongeneral : 2mm", Rule = configuration.Rules[0].Name,
                 Destination = "CSRT_HabitacionStandar : 2.5mm", Status = "Por cambiar", Reason = "Primera regla que coincide" },
             new() { Id = "123457", UniqueId = "tag-2", Category = category, ElementName = "Etiqueta de habitación", RoomName = "OFICINA",
