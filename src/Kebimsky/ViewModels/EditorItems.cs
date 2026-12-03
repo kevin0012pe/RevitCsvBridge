@@ -27,16 +27,74 @@ public sealed class ModelSourceChoice : ObservableObject
 public sealed class CategoryChoice : ObservableObject
 {
     private bool _isSelected;
-    public CategoryChoice(CategoryInfo category) => Category = category;
+    public CategoryChoice(CategoryInfo category, string? displayName = null) { Category = category; Name = displayName ?? category.Name; }
     public CategoryInfo Category { get; }
-    public string Name => Category.Name;
+    /// <summary>Shown name; categories that Revit names the same get a short explanation.</summary>
+    public string Name { get; }
     public bool IsModel => Category.IsModel;
+    public bool IsSchedulable => Category.IsSchedulable;
     public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
 }
+
+/// <summary>How many analyzed elements of one category have a parameter.</summary>
+public sealed class CategoryCoverage
+{
+    public CategoryCoverage(string name, int with, int total) { Name = name; With = with; Total = total; }
+    public string Name { get; }
+    public int With { get; }
+    public int Total { get; }
+}
+
+public enum ParameterWriteState { Editable, Partial, ReadOnly }
 
 public sealed class ParameterChoice : ObservableObject
 {
     private bool _isSelected;
+    private bool _isColumn;
+    private IReadOnlyList<CategoryCoverage> _coverage = Array.Empty<CategoryCoverage>();
+    private int _elements, _writable;
+    /// <summary>Records where the parameter exists and where it can be written, from the analyzed elements.</summary>
+    public void SetUsage(IReadOnlyList<CategoryCoverage> coverage, int elements, int writable)
+    {
+        _coverage = coverage; _elements = elements; _writable = writable;
+        OnPropertyChanged(string.Empty);
+    }
+    public IReadOnlyList<CategoryCoverage> Coverage => _coverage;
+    public int CategoriesWith => _coverage.Count(c => c.With > 0);
+    public int CategoriesTotal => _coverage.Count;
+    /// <summary>True when every analyzed category has the parameter in at least one element.</summary>
+    public bool IsCommon => CategoriesWith == CategoriesTotal;
+    public bool IsPartialCoverage => CategoriesTotal > 1 && !IsCommon;
+    public string CoverageText => CategoriesTotal > 1 ? CategoriesWith + "/" + CategoriesTotal + " categorías" : "";
+    public ParameterWriteState WriteState => _elements == 0 || _writable == _elements ? ParameterWriteState.Editable :
+        _writable == 0 ? ParameterWriteState.ReadOnly : ParameterWriteState.Partial;
+    public bool IsLocked => WriteState != ParameterWriteState.Editable;
+    public bool IsPartiallyLocked => WriteState == ParameterWriteState.Partial;
+    public string LockReason => WriteState switch
+    {
+        ParameterWriteState.Editable => "",
+        ParameterWriteState.Partial => "Solo lectura en parte de los elementos: se puede importar en " + _writable + " de " + _elements + ".",
+        _ => Definition.Key.StartsWith("$", StringComparison.Ordinal) ? "Solo lectura: dato de identificación; se exporta pero no se importa." :
+            IsElementReference ? "Solo lectura: referencia por ID; se exporta como número y no se puede importar." :
+            Definition.Kind == ValueKind.Integer && Definition.Key.StartsWith("builtin:", StringComparison.Ordinal)
+                ? "Solo lectura: lista interna de Revit; no se importa por seguridad."
+                : "Solo lectura: Revit lo calcula o lo bloquea; se exporta pero no se puede importar."
+    };
+    /// <summary>Tooltip: technical detail plus coverage per category and the write state.</summary>
+    public string ToolTipText
+    {
+        get
+        {
+            string text = Detail;
+            if (LockReason.Length > 0 && !(IsElementReference && WriteState == ParameterWriteState.ReadOnly)) text += "\n" + LockReason;
+            if (_coverage.Count > 0)
+                text += "\nElementos que lo tienen, por categoría:" + string.Concat(_coverage.Select(c =>
+                    "\n   " + c.Name + ": " + c.With + "/" + c.Total + (c.With == 0 ? " (no lo tiene)" : c.With < c.Total ? " (solo algunos)" : "")));
+            return text;
+        }
+    }
+    /// <summary>True while the parameter is already a CSV column.</summary>
+    public bool IsColumn { get => _isColumn; set => SetProperty(ref _isColumn, value); }
     public ParameterChoice(ParameterDefinition definition, string sourceNames, bool distinguishSource, bool isAvailableInHost, string? qualifier = null)
     {
         Definition = definition; SourceNames = sourceNames; DistinguishSource = distinguishSource; IsAvailableInHost = isAvailableInHost;

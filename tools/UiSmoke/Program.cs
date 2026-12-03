@@ -22,6 +22,8 @@ internal static class Program
             string output = args.Length > 0 ? Path.GetFullPath(args[0]) : Path.Combine(Path.GetTempPath(), "Kebimsky-UI");
             string fixtures = Path.Combine(Path.GetTempPath(), "Kebimsky-UI-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(fixtures);
+            // Never read or overwrite the user's saved window layout.
+            RevitCsvBridgeView.LayoutPath = Path.Combine(fixtures, "layout", "parametros-csv.txt");
             var trace = new StringWriter();
             PresentationTraceSources.DataBindingSource.Listeners.Add(new TextWriterTraceListener(trace));
             PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Error;
@@ -100,6 +102,7 @@ internal static class Program
             CheckSourceSelection(output);
             CheckHostFilterParameterSelection(output);
             CheckExportListsAndPreview(output);
+            CheckLongExport(output, fixtures);
             CheckDeferredRevitRequests(output);
             CheckSourceUnitsAndColumnPreset(output, fixtures);
             CheckElementSelector(output, fixtures);
@@ -254,6 +257,9 @@ internal static class Program
         var gateway = new DemoGateway();
         gateway.ExtraCategories.Add(new CategoryInfo { Key = "-2000280", Name = "Áreas", IsModel = true });
         gateway.ExtraCategories.Add(new CategoryInfo { Key = "-2000530", Name = "Etiquetas de puerta", IsModel = false });
+        gateway.ExtraCategories.Add(new CategoryInfo { Key = "-2000279", Name = "Vistas", IsModel = false, BuiltInName = "OST_Views" });
+        gateway.ExtraCategories.Add(new CategoryInfo { Key = "-2000500", Name = "Cámaras", IsModel = true, IsSchedulable = false });
+        gateway.ExtraCategories.Add(new CategoryInfo { Key = "-2000345", Name = "Vistas", IsModel = false, BuiltInName = "OST_Viewers" });
         foreach (var element in gateway.Snapshot.Elements)
         {
             element.Parameters.Add(new ParameterValue { Definition = new ParameterDefinition { Key = "$category", Name = "Categoría", Kind = ValueKind.Text },
@@ -277,9 +283,16 @@ internal static class Program
         Check(vm.SourceView.Count == 3, "Showing links restores the list");
 
         // Categorías: model filter, accent-insensitive search, visible-only Todas, only-checked view.
-        Check(vm.Categories.Count == 3 && vm.CategoryView.Count == 2, "Non-model categories are hidden by default");
+        Check(vm.Categories.Count == 6 && vm.CategoryView.Count == 2, "Non-model and non-schedulable categories are hidden by default");
+        vm.OnlySchedulableCategories = false;
+        Check(vm.CategoryView.Count == 3 && vm.CategoryView.Cast<CategoryChoice>().Any(c => c.Name == "Cámaras"), "Non-schedulable categories can be shown");
+        vm.OnlySchedulableCategories = true;
         vm.OnlyModelCategories = false;
-        Check(vm.CategoryView.Count == 3, "Non-model categories can be shown");
+        Check(vm.CategoryView.Count == 5, "Non-model categories can be shown");
+        var views = vm.Categories.Where(c => c.Category.Name == "Vistas").Select(c => c.Name).ToList();
+        Check(views.Count == 2 && views.Contains("Vistas — vistas del proyecto") && views.Contains("Vistas — marcas de sección, alzado y llamada"),
+            "Categories with the same Revit name are told apart: " + string.Join(" | ", views));
+        Check(vm.Categories.Single(c => c.Category.Key == "-2000280").Name == "Áreas", "Unique category names are unchanged");
         vm.OnlyModelCategories = true;
         vm.CategorySearch = "AREAS";
         Check(vm.CategoryView.Count == 1 && ((CategoryChoice)vm.CategoryView.GetItemAt(0)).Name == "Áreas", "Category search ignores case and accents");
@@ -288,6 +301,9 @@ internal static class Program
         vm.CategorySearch = "";
         vm.OnlyCheckedCategories = true;
         Check(vm.CategoryView.Count == 1 && vm.CategorySummary.StartsWith("1 marcadas", StringComparison.Ordinal), "Only-checked view and summary");
+        vm.Categories.Single(c => c.Category.Key == "-2000280").IsSelected = false;
+        DeferredDispatcher.DoEvents();
+        Check(vm.CategoryView.Count == 0, "Unchecking a category hides it while «Ver solo marcadas» is on");
         vm.OnlyCheckedCategories = false;
         vm.ClearCategoriesCommand.Execute(null);
         vm.Categories.Single(c => c.Category.Key == "-2000014").IsSelected = true;
@@ -302,7 +318,17 @@ internal static class Program
         vm.ShowIdParameters = true;
         Check(vm.ParameterView.Cast<ParameterChoice>().Count(p => p.Definition.Name == "Categoría") == 3, "ID parameters can be shown");
         vm.ShowIdParameters = false;
+        // One-row preset bar, draggable dividers and text size.
         Render(content, Path.Combine(output, "exportar-listas.png"));
+        var presetBar = Find<WrapPanel>(content, panel => panel.Children.OfType<TextBlock>().Any(text => text.Text == "Presets"))!;
+        Check(presetBar.ActualHeight < 50, "Preset bar fits in one row at the default width; height=" + presetBar.ActualHeight);
+        Check(FindAll<GridSplitter>(content).Count == 4, "The export tab has four draggable dividers");
+        Check(vm.TextScale == 1.0, "Text size starts at 100%");
+        vm.StepTextScale(1); vm.StepTextScale(1);
+        Check(vm.TextScale == 1.25, "Text size steps through the options");
+        Render(content, Path.Combine(output, "exportar-125.png"), 1480, 975);
+        vm.TextScale = 3; Check(vm.TextScale == 1.6, "Text size is limited to the options");
+        vm.TextScale = 1.0;
         Render(content, Path.Combine(output, "exportar-listas-minimo.png"), (int)window.MinWidth - 36, (int)window.MinHeight - 70);
 
         // Re-analysis keeps columns and filters that still resolve.
@@ -341,6 +367,143 @@ internal static class Program
         Check(vm.ExportPreview.Count == 0, "Preview search escapes special characters");
         vm.PreviewFilter = "";
         Check(ReferenceEquals(window.ShowPreviewWindow(vm), preview), "A second preview request reuses the open window");
+
+        // Coverage per category, lock, parameter list buttons and «no aplica» in the preview.
+        var marca = gateway.Snapshot.Elements[0].Parameters.Single(p => p.Definition.Name == "Marca").Definition;
+        var area = new ElementRecord { UniqueId = "demo-area-1", Id = "200001", CategoryKey = "-2000280", CategoryName = "Áreas" };
+        area.Parameters.Add(new ParameterValue { Definition = marca, OwnerUniqueId = area.UniqueId, RawValue = "AR-01", ExportValue = "AR-01", HasValue = true, CanWrite = false });
+        gateway.Snapshot.Elements.Add(area);
+        vm.AnalyzeCommand.Execute(null);
+        var marcaChoice = vm.Parameters.Single(p => p.Definition.Name == "Marca");
+        var sectorChoice = vm.Parameters.Single(p => p.Definition.Name == "Sector");
+        var idChoice = vm.Parameters.Single(p => p.Definition.Name == "ID");
+        Check(marcaChoice.CoverageText == "2/2 categorías" && marcaChoice.IsCommon && !marcaChoice.IsPartialCoverage, "Coverage of a common parameter: " + marcaChoice.CoverageText);
+        Check(sectorChoice.CoverageText == "1/2 categorías" && sectorChoice.IsPartialCoverage && sectorChoice.ToolTipText.Contains("Áreas: 0/1 (no lo tiene)") &&
+            sectorChoice.ToolTipText.Contains("Puertas: 2/2"), "Coverage of a partial parameter: " + sectorChoice.ToolTipText);
+        Check(marcaChoice.WriteState == ParameterWriteState.Partial && marcaChoice.LockReason.Contains("2 de 3"), "Partially writable parameter: " + marcaChoice.LockReason);
+        Check(sectorChoice.WriteState == ParameterWriteState.Editable && !sectorChoice.IsLocked, "Editable parameter has no lock");
+        Check(idChoice.WriteState == ParameterWriteState.ReadOnly && idChoice.LockReason.Contains("identificación"), "Read-only parameter explains why: " + idChoice.LockReason);
+        Check(marcaChoice.IsColumn && sectorChoice.IsColumn && !idChoice.IsColumn, "Parameters already used as columns are marked");
+        int all = vm.ParameterView.Cast<object>().Count();
+        vm.OnlyCommonParameters = true;
+        Check(vm.ParameterView.Contains(marcaChoice) && !vm.ParameterView.Contains(sectorChoice), "«Solo comunes a todas» hides partial parameters");
+        vm.OnlyCommonParameters = false;
+        vm.HideReadOnlyParameters = true;
+        Check(!vm.ParameterView.Contains(idChoice) && vm.ParameterView.Contains(marcaChoice), "«Ocultar solo lectura» hides fully read-only parameters only");
+        vm.HideReadOnlyParameters = false;
+        vm.Search = "obser";
+        vm.SelectVisibleParametersCommand.Execute(null);
+        Check(vm.Parameters.Count(p => p.IsSelected) == 1 && vm.Parameters.Single(p => p.IsSelected).Definition.Name == "Observaciones", "«Marcar visibles» only marks what the search shows");
+        vm.Search = "";
+        Check(vm.ParameterSummary.StartsWith("1 marcados · " + all + " visibles", StringComparison.Ordinal), "Parameter summary: " + vm.ParameterSummary);
+        vm.OnlyCheckedParameters = true;
+        Check(vm.ParameterView.Cast<object>().Count() == 1, "«Ver solo marcados» shows the checked parameters");
+        vm.Parameters.Single(p => p.IsSelected).IsSelected = false;
+        DeferredDispatcher.DoEvents();
+        Check(vm.ParameterView.Cast<object>().Count() == 0, "Unchecking a parameter hides it while «Ver solo marcados» is on");
+        vm.OnlyCheckedParameters = false;
+        vm.SelectVisibleParametersCommand.Execute(null);
+        vm.ClearVisibleParametersCommand.Execute(null);
+        Check(vm.Parameters.All(p => !p.IsSelected), "«Ninguno» clears the visible parameters");
+        Render(content, Path.Combine(output, "exportar-cobertura.png"));
+
+        // Columnas del CSV: several rows move and are removed together.
+        vm.Parameters.Single(p => p.Definition.Name == "Observaciones").IsSelected = true;
+        vm.Parameters.Single(p => p.Definition.Name == "ID").IsSelected = true;
+        vm.AddColumnsCommand.Execute(null);
+        var columnsGrid = Find<DataGrid>(content, g => g.Name == "ColumnsGrid")!;
+        Check(columnsGrid.SelectionMode == DataGridSelectionMode.Extended, "The columns grid allows selecting several rows");
+        string Order() => string.Join(",", vm.Columns.Select(c => c.Parameter.Definition.Name));
+        Check(Order() == "Marca,Sector,ID,Observaciones", "Column order before moving: " + Order());
+        columnsGrid.SelectedItems.Clear();
+        columnsGrid.SelectedItems.Add(vm.Columns[2]); columnsGrid.SelectedItems.Add(vm.Columns[3]);
+        Check(vm.SelectedColumns.Count == 2 && !vm.MoveColumnDownCommand.CanExecute(null) && vm.MoveColumnUpCommand.CanExecute(null), "Grid selection reaches the view model; a block at the bottom cannot go down");
+        vm.MoveColumnUpCommand.Execute(null); vm.MoveColumnUpCommand.Execute(null);
+        Check(Order() == "ID,Observaciones,Marca,Sector" && !vm.MoveColumnUpCommand.CanExecute(null), "Two columns move up together: " + Order());
+        Check(columnsGrid.SelectedItems.Count == 2 && columnsGrid.SelectedItems.Contains(vm.Columns[0]) && columnsGrid.SelectedItems.Contains(vm.Columns[1]), "The moved columns stay selected in the grid");
+        columnsGrid.SelectedItems.Clear();
+        columnsGrid.SelectedItems.Add(vm.Columns[0]); columnsGrid.SelectedItems.Add(vm.Columns[2]);
+        vm.MoveColumnDownCommand.Execute(null);
+        Check(Order() == "Observaciones,ID,Sector,Marca", "Separate columns move down keeping their order: " + Order());
+        columnsGrid.SelectedItems.Clear();
+        columnsGrid.SelectedItems.Add(vm.Columns[0]); columnsGrid.SelectedItems.Add(vm.Columns[1]);
+        vm.RemoveColumnCommand.Execute(null);
+        Check(Order() == "Sector,Marca" && vm.SelectedColumns.Count == 0 && !vm.RemoveColumnCommand.CanExecute(null), "Several columns are removed together: " + Order());
+        vm.SelectedColumn = vm.Columns[1]; vm.MoveColumnUpCommand.Execute(null);
+        Check(Order() == "Marca,Sector", "A single column still moves: " + Order());
+
+        // Presets: a saved preset can be deleted after confirming.
+        vm.PresetName = "Preset para borrar";
+        RevitCsvBridgeViewModel.ConfirmOverride = _ => true;
+        vm.SavePresetCommand.Execute(null);
+        var saved = vm.SelectedPreset;
+        Check(saved != null && File.Exists(saved!.Path), "Preset saved for the delete check");
+        RevitCsvBridgeViewModel.ConfirmOverride = _ => false;
+        vm.DeletePresetCommand.Execute(null);
+        Check(File.Exists(saved!.Path) && vm.Presets.Count == 1, "Declining the confirmation keeps the preset");
+        RevitCsvBridgeViewModel.ConfirmOverride = _ => true;
+        vm.DeletePresetCommand.Execute(null);
+        Check(!File.Exists(saved.Path) && vm.Presets.Count == 0 && vm.SelectedPreset == null && vm.Columns.Count == 2 && !vm.DeletePresetCommand.CanExecute(null),
+            "Deleting a preset removes its file and keeps the current columns: " + vm.Status);
+        RevitCsvBridgeViewModel.ConfirmOverride = null;
+        Check(presetBar.ActualHeight < 50, "Preset bar still fits in one row with «Eliminar»; height=" + presetBar.ActualHeight);
+        vm.PreviewExportCommand.Execute(null);
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        var areaRow = vm.ExportPreview.Cast<System.Data.DataRowView>().Single(r => (string)r["Marca editada"] == "AR-01");
+        Check(vm.ExportPreview.Count == 3 && (string)areaRow["Sector"] == RevitCsvBridgeViewModel.NotApplicableText && vm.ExportPreviewSummary.Contains("no aplica"),
+            "Preview marks cells of elements without the parameter: " + vm.ExportPreviewSummary);
+        Check(vm.ExportPreview.Cast<System.Data.DataRowView>().Where(r => !ReferenceEquals(r, areaRow)).All(r => (string)r["Sector"] != RevitCsvBridgeViewModel.NotApplicableText),
+            "Cells of elements that have the parameter are unchanged");
+        Render((FrameworkElement)preview.Content, Path.Combine(output, "vista-previa-no-aplica.png"), 1120, 660);
+        window.Close();
+    }
+    private static void CheckLongExport(string output, string fixtures)
+    {
+        var gateway = new DemoGateway();
+        var vm = new RevitCsvBridgeViewModel(gateway, Path.Combine(output, "presets-largo"));
+        var window = new RevitCsvBridgeView(vm);
+        Check(vm.LongExportCommand.CanExecute(null) && !vm.CatalogReady, "The long export button works without analyzing categories");
+        string path = Path.Combine(fixtures, "largo", "csrt-cobie.csv");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        RevitCsvBridgeViewModel.LongExportPathOverride = () => path;
+        string asked = "";
+        RevitCsvBridgeViewModel.ConfirmOverride = message => { asked = message; return false; };
+        vm.LongExportCommand.Execute(null);
+        Check(asked.Contains("2 filas") && asked.Contains("no modifica el modelo") && !File.Exists(path) && vm.Status.Contains("cancelada"), "Declining the estimate writes nothing: " + asked);
+        RevitCsvBridgeViewModel.ConfirmOverride = _ => true;
+        vm.LongExportSelectionOnly = true;
+        vm.LongExportCommand.Execute(null);
+        Check(gateway.LastLongExportSelectionOnly && File.Exists(path) && File.Exists(Path.ChangeExtension(path, ".resumen.json")) && vm.Status.Contains("2 filas"),
+            "Long export writes the CSV and its summary: " + vm.Status);
+        Check(!vm.IsLongExportRunning && vm.LongExportProgress == 100 && !vm.CancelLongExportCommand.CanExecute(null) && vm.IsIdle, "The progress ends at 100 % and the window is idle again");
+        Check(File.ReadAllText(Path.ChangeExtension(path, ".resumen.json")).Contains("VinculosDeParametros") && File.ReadAllText(Path.ChangeExtension(path, ".resumen.json")).Contains("Muros"), "The summary carries the binding catalog");
+        // Cancelling between slices: nothing is written and the previous export is kept.
+        byte[] before = File.ReadAllBytes(path);
+        string beforeSummary = File.ReadAllText(Path.ChangeExtension(path, ".resumen.json"));
+        RevitCsvBridgeViewModel.LongExportSliceMilliseconds = 0;
+        bool cancelWasAvailable = false, cancelButtonShown = false, othersWaited = false; string progressText = "";
+        System.ComponentModel.PropertyChangedEventHandler cancel = (_, e) =>
+        {
+            if (e.PropertyName != nameof(vm.LongExportProgressText) || !vm.IsLongExportRunning || !vm.CancelLongExportCommand.CanExecute(null)) return;
+            cancelWasAvailable = true; progressText = vm.LongExportProgressText;
+            // The window as the user sees it mid-export: determinate bar and Cancel, with the tabs disabled.
+            Render((FrameworkElement)window.Content, Path.Combine(output, "exportar-largo-progreso.png"));
+            cancelButtonShown = Find<Button>((FrameworkElement)window.Content, b => Equals(b.Content, "Cancelar") && b.IsEnabled) != null;
+            othersWaited = !vm.LongExportCommand.CanExecute(null) && vm.IsBusy && !vm.IsBusyWithoutProgress;
+            vm.CancelLongExportCommand.Execute(null);
+        };
+        vm.PropertyChanged += cancel;
+        vm.LongExportCommand.Execute(null);
+        vm.PropertyChanged -= cancel;
+        RevitCsvBridgeViewModel.LongExportSliceMilliseconds = 150;
+        Check(cancelWasAvailable && cancelButtonShown && othersWaited, "Cancel is enabled and other commands wait while exporting: " + cancelWasAvailable + cancelButtonShown + othersWaited);
+        Check(progressText.Contains("Leyendo el modelo") && progressText.Contains("1 filas"), "Progress is reported between slices: " + progressText);
+        Check(vm.Status.Contains("cancelada") && vm.Status.Contains("No se escribió") && !vm.IsLongExportRunning && vm.IsIdle, "Cancelling stops the export: " + vm.Status);
+        Check(File.ReadAllBytes(path).SequenceEqual(before) && File.ReadAllText(Path.ChangeExtension(path, ".resumen.json")) == beforeSummary
+            && Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp").Length == 0, "A cancelled export keeps the previous files and leaves no temporary file");
+        Render((FrameworkElement)window.Content, Path.Combine(output, "exportar-largo.png"));
+        Check(Find<Button>((FrameworkElement)window.Content, b => Equals(b.Content, "Exportar CSRT/COBie…")) != null, "The export tab shows the long export button");
+        RevitCsvBridgeViewModel.ConfirmOverride = null; RevitCsvBridgeViewModel.LongExportPathOverride = null;
         window.Close();
     }
     private static void CheckSourceUnitsAndColumnPreset(string output, string fixtures)
@@ -683,6 +846,13 @@ internal static class Program
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var stream = File.Create(path); encoder.Save(stream);
     }
+    private static List<T> FindAll<T>(DependencyObject parent) where T : DependencyObject
+    {
+        var result = new List<T>();
+        if (parent is T match) result.Add(match);
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++) result.AddRange(FindAll<T>(VisualTreeHelper.GetChild(parent, i)));
+        return result;
+    }
     private static T? Find<T>(DependencyObject parent, Func<T, bool>? predicate = null) where T : DependencyObject
     {
         if (parent is T match && (predicate == null || predicate(match))) return match;
@@ -840,8 +1010,23 @@ internal sealed class DeferredDispatcher : IGatewayDispatcher
         Dispatcher.PushFrame(frame);
     }
 }
-internal sealed class DemoGateway : IModelGateway
+internal sealed class DemoGateway : IModelGateway, ILongExportSource
 {
+    public bool LastLongExportSelectionOnly { get; private set; }
+    private static List<LongExportRow> LongRows() => new[] { "CSRT-Ambiente", "CSRT-Area" }.Select(name => new LongExportRow
+    {
+        UniqueId = "demo-123456", ElementId = "123456", EsTipo = LongExportWriter.InstanceLabel, Parametro = name, ParametroClave = "id:" + name,
+        Origen = LongExportWriter.InstanceLabel, StorageType = "String", SoloLectura = "false", TieneValor = "false"
+    }).ToList();
+    public LongExportEstimate EstimateLongExport(bool selectionOnly) => new() { Instances = 1, Types = 0, Rows = 2, SelectedElements = selectionOnly ? 1 : 0 };
+    public ILongExportSession BeginLongExport(bool selectionOnly, string csvPath)
+    {
+        LastLongExportSelectionOnly = selectionOnly;
+        var context = new LongExportContext { ModelFile = "Modelo de prueba", Scope = selectionOnly ? "Solo la selección" : "Todo el modelo" };
+        context.Bindings.Add(new LongExportBinding { Parametro = "CSRT-Ambiente", ParametroClave = "id:CSRT-Ambiente", Ambito = LongExportWriter.InstanceLabel,
+            Categorias = { new LongExportBindingCategory { Id = "-2000011", Nombre = "Muros" } } });
+        return new LongExportJob(csvPath, LongRows(), context, 2);
+    }
     public const string HostSourceId = "host";
     public const string LinkedSourceId = "linked-architecture";
     public const string UnloadedSourceId = "linked-structure";

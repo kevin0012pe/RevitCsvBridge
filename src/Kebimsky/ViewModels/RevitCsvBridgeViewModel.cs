@@ -48,6 +48,16 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     private string _categorySearch = "";
     private bool _onlyCheckedCategories;
     private bool _onlyModelCategories = true;
+    private bool _onlySchedulableCategories = true;
+    private bool _onlyCommonParameters;
+    private bool _hideReadOnlyParameters;
+    private bool _onlyCheckedParameters;
+    private bool _suppressParameterEvents;
+    private bool _previewHasNotApplicable;
+    /// <summary>Preview-only text for a cell whose element does not have the parameter; the CSV keeps it empty.</summary>
+    public const string NotApplicableText = "— no aplica —";
+    // Same limit as the CSV contract (Validation.MaxColumns).
+    private const int MaxCsvColumns = 256;
     private bool _showIdParameters;
     private string _previewFilter = "";
     private bool _showTechnicalColumns;
@@ -74,13 +84,13 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         _presetFolder = presetFolder ?? ResolvePresetFolder();
         _filters = CreateFilterEditor();
         ParameterView = CollectionViewSource.GetDefaultView(Parameters);
-        ParameterView.Filter = item => item is ParameterChoice choice &&
-            (ShowIdParameters || !choice.IsElementReference) &&
-            (Search.Length == 0 || ContainsText(choice.Label, Search) || choice.Detail.IndexOf(Search, StringComparison.OrdinalIgnoreCase) >= 0);
+        ParameterView.Filter = item => item is ParameterChoice choice && IsParameterVisible(choice);
         SourceView = new ListCollectionView(Sources) { Filter = item => item is ModelSourceChoice source && IsSourceVisible(source) };
         CategoryView = new ListCollectionView(Categories) { Filter = item => item is CategoryChoice category && IsCategoryVisible(category) };
         Categories.CollectionChanged += (_, _) => OnPropertyChanged(nameof(CategorySummary));
-        Columns.CollectionChanged += (_, _) => { InvalidateExportPreview(); RefreshCommands(); };
+        Columns.CollectionChanged += (_, _) => { InvalidateExportPreview(); MarkColumnParameters(); RefreshCommands(); };
+        SelectVisibleParametersCommand = Command(() => SetParameters(true), () => CatalogReady);
+        ClearVisibleParametersCommand = Command(() => SetParameters(false), () => CatalogReady);
         AnalyzeCommand = CommandAsync(AnalyzeAsync, () => Sources.Any(s => s.IsSelected && s.IsAvailable) && Categories.Any(c => c.IsSelected));
         RefreshSourcesCommand = CommandAsync(RefreshSourcesAsync);
         SelectAllSourcesCommand = CommandAsync(() => SetSourcesAsync(true));
@@ -88,9 +98,14 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         SelectAllCategoriesCommand = Command(() => SetCategories(true));
         ClearCategoriesCommand = Command(() => SetCategories(false));
         AddColumnsCommand = Command(AddColumns, () => CatalogReady);
-        RemoveColumnCommand = Command(() => { if (SelectedColumn != null) Columns.Remove(SelectedColumn); SelectedColumn = null; }, () => SelectedColumn != null);
-        MoveColumnUpCommand = Command(() => MoveColumn(-1), () => SelectedColumn != null && Columns.IndexOf(SelectedColumn) > 0);
-        MoveColumnDownCommand = Command(() => MoveColumn(1), () => SelectedColumn != null && Columns.IndexOf(SelectedColumn) < Columns.Count - 1);
+        RemoveColumnCommand = Command(RemoveColumns, () => SelectedColumns.Count > 0);
+        MoveColumnUpCommand = Command(() => MoveColumn(-1), () => CanMoveColumns(-1));
+        MoveColumnDownCommand = Command(() => MoveColumn(1), () => CanMoveColumns(1));
+        DeletePresetCommand = Command(DeletePreset, () => SelectedPreset != null);
+        LongExportCommand = CommandAsync(LongExportAsync, () => _gateway is ILongExportSource);
+        // Stays enabled while the export is running; every other command waits for it.
+        var cancelLongExport = new RelayCommand(CancelLongExport, () => IsLongExportRunning && !_cancelLongExport);
+        _commands.Add(cancelLongExport); CancelLongExportCommand = cancelLongExport;
         PreviewExportCommand = CommandAsync(PreviewExportAsync, () => CatalogReady && Columns.Count > 0);
         ExportCommand = CommandAsync(ExportAsync, () => CatalogReady && Columns.Count > 0);
         NewPresetCommand = Command(NewPreset);
@@ -132,6 +147,22 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     public string CategorySearch { get => _categorySearch; set { if (SetProperty(ref _categorySearch, value ?? "")) RefreshCategoryView(); } }
     public bool OnlyCheckedCategories { get => _onlyCheckedCategories; set { if (SetProperty(ref _onlyCheckedCategories, value)) RefreshCategoryView(); } }
     public bool OnlyModelCategories { get => _onlyModelCategories; set { if (SetProperty(ref _onlyModelCategories, value)) RefreshCategoryView(); } }
+    public bool OnlySchedulableCategories { get => _onlySchedulableCategories; set { if (SetProperty(ref _onlySchedulableCategories, value)) RefreshCategoryView(); } }
+    public bool OnlyCommonParameters { get => _onlyCommonParameters; set { if (SetProperty(ref _onlyCommonParameters, value)) RefreshParameterView(); } }
+    public bool HideReadOnlyParameters { get => _hideReadOnlyParameters; set { if (SetProperty(ref _hideReadOnlyParameters, value)) RefreshParameterView(); } }
+    public bool OnlyCheckedParameters { get => _onlyCheckedParameters; set { if (SetProperty(ref _onlyCheckedParameters, value)) RefreshParameterView(); } }
+    public string ParameterSummary
+    {
+        get
+        {
+            if (Parameters.Count == 0) return "";
+            int visible = ParameterView.Cast<object>().Count();
+            int hidden = Parameters.Count(p => p.IsSelected && !IsParameterVisible(p));
+            return $"{Parameters.Count(p => p.IsSelected)} marcados · {visible} visibles de {Parameters.Count}" + (hidden > 0 ? $" · {hidden} marcados ocultos" : "");
+        }
+    }
+    public ICommand SelectVisibleParametersCommand { get; }
+    public ICommand ClearVisibleParametersCommand { get; }
     public string CategorySummary
     {
         get
@@ -141,15 +172,148 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
             return $"{Categories.Count(c => c.IsSelected)} marcadas · {visible} visibles de {Categories.Count}" + (hidden > 0 ? $" · {hidden} marcadas ocultas" : "");
         }
     }
-    public bool ShowIdParameters { get => _showIdParameters; set { if (SetProperty(ref _showIdParameters, value)) ParameterView.Refresh(); } }
+    public IReadOnlyList<double> TextScaleOptions { get; } = new[] { 0.9, 1.0, 1.1, 1.25, 1.4, 1.6 };
+    private double _textScale = 1.0;
+    /// <summary>Zoom applied to the whole window (text and controls).</summary>
+    public double TextScale
+    {
+        get => _textScale;
+        set => SetProperty(ref _textScale, TextScaleOptions.OrderBy(option => Math.Abs(option - value)).First());
+    }
+    public void StepTextScale(int direction)
+    {
+        int index = Array.IndexOf(TextScaleOptions.ToArray(), TextScale);
+        TextScale = TextScaleOptions[Math.Max(0, Math.Min(TextScaleOptions.Count - 1, index + Math.Sign(direction)))];
+    }
+    public bool ShowIdParameters { get => _showIdParameters; set { if (SetProperty(ref _showIdParameters, value)) RefreshParameterView(); } }
     public string PreviewFilter { get => _previewFilter; set { if (SetProperty(ref _previewFilter, value ?? "")) ApplyPreviewFilter(); } }
     public bool ShowTechnicalColumns { get => _showTechnicalColumns; set => SetProperty(ref _showTechnicalColumns, value); }
     public string ExportPreviewSummary { get => _exportPreviewSummary; private set => SetProperty(ref _exportPreviewSummary, value); }
     public ObservableCollection<ColumnEditor> Columns { get; } = new();
     public ObservableCollection<SavedPreset> Presets { get; } = new();
-    public ColumnEditor? SelectedColumn { get => _selectedColumn; set { if (SetProperty(ref _selectedColumn, value)) RefreshCommands(); } }
+    private IReadOnlyList<ColumnEditor> _selectedColumns = Array.Empty<ColumnEditor>();
+    /// <summary>First selected column; setting it selects that single column.</summary>
+    public ColumnEditor? SelectedColumn
+    {
+        get => _selectedColumn;
+        set { SetSelectedColumns(value == null ? Array.Empty<ColumnEditor>() : new[] { value }); ColumnSelectionRequested?.Invoke(this, EventArgs.Empty); }
+    }
+    /// <summary>Columns selected in the grid (Shift or Ctrl for several), in grid order.</summary>
+    public IReadOnlyList<ColumnEditor> SelectedColumns => _selectedColumns;
+    /// <summary>Asks the view to show <see cref="SelectedColumns" /> as its selection, for example after moving rows.</summary>
+    public event EventHandler? ColumnSelectionRequested;
+    /// <summary>Called by the view when the grid selection changes.</summary>
+    public void SetSelectedColumns(IEnumerable<ColumnEditor> columns)
+    {
+        var chosen = new HashSet<ColumnEditor>(columns);
+        _selectedColumns = Columns.Where(chosen.Contains).ToList();
+        SetProperty(ref _selectedColumn, _selectedColumns.FirstOrDefault(), nameof(SelectedColumn));
+        OnPropertyChanged(nameof(SelectedColumns));
+        RefreshCommands();
+    }
+    public ICommand DeletePresetCommand { get; }
+    public ICommand LongExportCommand { get; }
+    public ICommand CancelLongExportCommand { get; }
+    private bool _longExportRunning, _cancelLongExport;
+    private double _longExportProgress;
+    private string _longExportProgressText = "";
+    /// <summary>True from the moment the CSRT/COBie export starts reading the model until its file is written or discarded.</summary>
+    public bool IsLongExportRunning
+    {
+        get => _longExportRunning;
+        private set { if (SetProperty(ref _longExportRunning, value)) { OnPropertyChanged(nameof(IsBusyWithoutProgress)); RefreshCommands(); } }
+    }
+    /// <summary>Busy with a request that reports no progress.</summary>
+    public bool IsBusyWithoutProgress => IsBusy && !IsLongExportRunning;
+    /// <summary>0 to 100.</summary>
+    public double LongExportProgress { get => _longExportProgress; private set => SetProperty(ref _longExportProgress, value); }
+    public string LongExportProgressText { get => _longExportProgressText; private set => SetProperty(ref _longExportProgressText, value); }
+    /// <summary>How long each slice of the export keeps Revit before the window refreshes. Lowered in automated checks.</summary>
+    internal static int LongExportSliceMilliseconds = 150;
+    private void CancelLongExport()
+    {
+        _cancelLongExport = true;
+        LongExportProgressText = "Cancelando…";
+        RefreshCommands();
+    }
+    private bool _longExportSelectionOnly;
+    /// <summary>Limits the CSRT/COBie long export to the elements selected in Revit when the button is pressed.</summary>
+    public bool LongExportSelectionOnly { get => _longExportSelectionOnly; set => SetProperty(ref _longExportSelectionOnly, value); }
+    /// <summary>Replaces the save dialog in automated checks.</summary>
+    internal static Func<string?>? LongExportPathOverride;
+    /// <summary>Read-only export of every CSRT-* and COBie* parameter, one row per element or type and parameter.</summary>
+    private async Task LongExportAsync()
+    {
+        var source = _gateway as ILongExportSource ?? throw new InvalidOperationException("Esta exportación no está disponible.");
+        bool selectionOnly = LongExportSelectionOnly;
+        Status = "Contando elementos y parámetros CSRT/COBie…";
+        var estimate = await _dispatcher.RunAsync(() => source.EstimateLongExport(selectionOnly));
+        if (estimate.Rows == 0)
+        {
+            Status = selectionOnly ? "La selección no tiene parámetros CSRT-* ni COBie*. No se exportó nada." : "El modelo no tiene parámetros CSRT-* ni COBie*. No se exportó nada.";
+            return;
+        }
+        // About 300 bytes per row in practice; shown only as an order of magnitude.
+        double megabytes = estimate.Rows * 300.0 / (1024 * 1024);
+        if (!Confirm($"Se exportarán {estimate.Rows:N0} filas: {estimate.Instances:N0} ejemplares y {estimate.Types:N0} tipos" +
+            (selectionOnly ? $" de los {estimate.SelectedElements:N0} elementos seleccionados" : " de todo el modelo") +
+            $".\nTamaño aproximado: {megabytes:N0} MB.\n\nLa exportación solo lee; no modifica el modelo. Verá el avance y podrá cancelarla. No edite el modelo mientras tanto: si cambia, la exportación se detiene sin escribir el archivo. ¿Continuar?"))
+        { Status = "Exportación CSRT/COBie cancelada."; return; }
+        string? path = LongExportPathOverride != null ? LongExportPathOverride() : AskLongExportPath();
+        if (string.IsNullOrWhiteSpace(path)) { Status = "Exportación CSRT/COBie cancelada."; return; }
+        Status = "Exportando parámetros CSRT/COBie…";
+        _cancelLongExport = false; LongExportProgress = 0; LongExportProgressText = "Preparando la exportación…";
+        IsLongExportRunning = true;
+        ILongExportSession? session = null;
+        LongExportSummary summary;
+        try
+        {
+            session = await _dispatcher.RunAsync(() => source.BeginLongExport(selectionOnly, path!));
+            var running = session;
+            while (true)
+            {
+                int slice = LongExportSliceMilliseconds;
+                bool ready = await _dispatcher.RunAsync(() => running.Step(slice));
+                LongExportProgress = running.Fraction * 100;
+                if (!_cancelLongExport) LongExportProgressText = $"{running.Stage}: {running.Fraction:P0} · {running.RowsWritten:N0} filas";
+                if (_cancelLongExport)
+                {
+                    Status = "Exportación CSRT/COBie cancelada. No se escribió ningún archivo.";
+                    return;
+                }
+                if (ready) break;
+                // Lets the window repaint and receive the Cancel click before Revit takes the next slice.
+                if (!(_dispatcher is ImmediateGatewayDispatcher)) await _ui.InvokeAsync(() => { }, DispatcherPriority.Background);
+            }
+            summary = await _dispatcher.RunAsync(running.Complete);
+        }
+        finally
+        {
+            if (session != null)
+            {
+                var finished = session;
+                try { await _dispatcher.RunAsync(() => { finished.Dispose(); return true; }); }
+                catch (Exception ex) { Log(ex); }
+            }
+            IsLongExportRunning = false; _cancelLongExport = false;
+        }
+        Status = $"Exportadas {summary.Filas:N0} filas ({summary.Ejemplares:N0} ejemplares, {summary.Tipos:N0} tipos; {summary.FilasSinValor:N0} sin valor) en {summary.CsvPath}. " +
+            $"Resumen y comprobaciones: {Path.GetFileName(summary.SummaryPath)}." +
+            (summary.TotalAdvertencias > 0 ? $" {summary.TotalAdvertencias:N0} advertencias; revise el resumen." : "");
+    }
+    private static string? AskLongExportPath()
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = "Exportar parámetros CSRT/COBie (formato largo)", Filter = "CSV separado por punto y coma (*.csv)|*.csv",
+            FileName = "CSRT-COBie-" + DateTime.Now.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture) + ".csv", AddExtension = true, DefaultExt = ".csv", OverwritePrompt = true
+        };
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
+    /// <summary>Replaces the confirmation dialog in automated checks.</summary>
+    internal static Func<string, bool>? ConfirmOverride;
     public SavedPreset? SelectedPreset { get => _selectedPreset; set { if (SetProperty(ref _selectedPreset, value)) RefreshCommands(); } }
-    public string Search { get => _search; set { if (SetProperty(ref _search, value ?? "")) ParameterView.Refresh(); } }
+    public string Search { get => _search; set { if (SetProperty(ref _search, value ?? "")) RefreshParameterView(); } }
     public string PresetName { get => _presetName; set => SetProperty(ref _presetName, value ?? ""); }
     public string Delimiter { get => _delimiter; set { if (SetProperty(ref _delimiter, value ?? ",")) InvalidateExportPreview(); } }
     public bool ClearEmptyText { get => _clearEmptyText; set { if (SetProperty(ref _clearEmptyText, value)) InvalidateImport("Cambió la política de celdas vacías. Genere nuevamente la vista previa."); } }
@@ -244,13 +408,19 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         var sourceIds = SelectedSourceIds();
         var categories = sourceIds.Count == 0 ? new List<CategoryInfo>() : await Revit(g => g.GetCategoriesForSources(sourceIds));
         Categories.Clear();
-        foreach (var category in categories.OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase))
+        var repeatedNames = new HashSet<string>(categories.GroupBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Where(g => g.Count() > 1).Select(g => g.Key), StringComparer.CurrentCultureIgnoreCase);
+        foreach (var category in categories.OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(c => c.BuiltInName, StringComparer.Ordinal))
         {
-            var choice = new CategoryChoice(category) { IsSelected = selectedCategories.Contains(category.Key) };
+            string? displayName = repeatedNames.Contains(category.Name) ? category.Name + " — " + CategoryHint(category) : null;
+            var choice = new CategoryChoice(category, displayName) { IsSelected = selectedCategories.Contains(category.Key) };
             choice.PropertyChanged += (_, e) =>
             {
                 if (e.PropertyName != nameof(CategoryChoice.IsSelected)) return;
                 OnPropertyChanged(nameof(CategorySummary));
+                // With "Ver solo marcadas", hide an unchecked category once the click has finished.
+                if (OnlyCheckedCategories && !choice.IsSelected)
+                    _ui.BeginInvoke(DispatcherPriority.Background, new Action(RefreshCategoryView));
                 if (!_suppressCategoryEvents) InvalidateCatalog();
             };
             Categories.Add(choice);
@@ -270,13 +440,50 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         InvalidateCatalog();
         OnPropertyChanged(nameof(CategorySummary));
     }
+    /// <summary>Explains categories that Revit names the same, such as the two «Vistas».</summary>
+    internal static string CategoryHint(CategoryInfo category) => category.BuiltInName switch
+    {
+        "OST_Views" => "vistas del proyecto",
+        "OST_Viewers" => "marcas de sección, alzado y llamada",
+        "" => "categoría local (" + category.Key + ")",
+        _ => category.BuiltInName
+    };
     private bool IsSourceVisible(ModelSourceChoice source) => ShowLinks || source.IsHost;
     private bool IsCategoryVisible(CategoryChoice category)
     {
         if (CategorySearch.Length > 0 && !ContainsText(category.Name, CategorySearch)) return false;
         if (OnlyCheckedCategories) return category.IsSelected;
         // A checked category stays visible so a selection never disappears silently.
-        return !OnlyModelCategories || category.IsModel || category.IsSelected;
+        return category.IsSelected || ((!OnlyModelCategories || category.IsModel) && (!OnlySchedulableCategories || category.IsSchedulable));
+    }
+    private bool IsParameterVisible(ParameterChoice choice) =>
+        (ShowIdParameters || !choice.IsElementReference) &&
+        (!OnlyCommonParameters || choice.IsCommon) &&
+        (!HideReadOnlyParameters || choice.WriteState != ParameterWriteState.ReadOnly) &&
+        (!OnlyCheckedParameters || choice.IsSelected) &&
+        (Search.Length == 0 || ContainsText(choice.Label, Search) || choice.Detail.IndexOf(Search, StringComparison.OrdinalIgnoreCase) >= 0);
+    private void RefreshParameterView() { ParameterView.Refresh(); OnPropertyChanged(nameof(ParameterSummary)); }
+    private void SetParameters(bool selected)
+    {
+        // Act on the visible (searched or filtered) parameters only.
+        var visible = ParameterView.Cast<ParameterChoice>().ToList();
+        _suppressParameterEvents = true;
+        try { foreach (var parameter in visible) parameter.IsSelected = selected; }
+        finally { _suppressParameterEvents = false; }
+        RefreshParameterView();
+    }
+    private void MarkColumnParameters()
+    {
+        var identities = new HashSet<string>(Columns.Select(c => c.Parameter.Definition.Identity), StringComparer.Ordinal);
+        foreach (var parameter in Parameters) parameter.IsColumn = identities.Contains(parameter.Definition.Identity);
+    }
+    private void OnParameterChanged(ParameterChoice choice, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(ParameterChoice.IsSelected) || _suppressParameterEvents) return;
+        OnPropertyChanged(nameof(ParameterSummary));
+        // With "Ver solo marcados", hide an unchecked parameter once the click has finished.
+        if (OnlyCheckedParameters && !choice.IsSelected)
+            _ui.BeginInvoke(DispatcherPriority.Background, new Action(RefreshParameterView));
     }
     private void RefreshCategoryView() { CategoryView?.Refresh(); OnPropertyChanged(nameof(CategorySummary)); }
     private static bool ContainsText(string text, string search) =>
@@ -289,7 +496,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     }
     private void InvalidateExportPreview()
     {
-        ExportPreview = new DataTable().DefaultView; _exportPreviewTotal = 0;
+        ExportPreview = new DataTable().DefaultView; _exportPreviewTotal = 0; _previewHasNotApplicable = false;
         ExportPreviewSummary = "La vista previa no está actualizada. Pulse Actualizar para generarla de nuevo.";
     }
     private async Task AnalyzeAsync()
@@ -319,6 +526,29 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
             .Select(p => new { Definition = p.Definition, SourceName = s.Source.Name, s.Source.IsHost }))
             .GroupBy(p => p.Definition.Identity, StringComparer.Ordinal)
             .OrderBy(g => g.First().Definition.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(g => g.First().Definition.Scope).ToList();
+        // Coverage and write state come from the elements already captured; no extra Revit request.
+        var categoryNames = Categories.GroupBy(c => c.Category.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Name, StringComparer.Ordinal);
+        var categoryTotals = new Dictionary<string, int>(StringComparer.Ordinal);
+        var withByParameter = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
+        var writableByParameter = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var element in snapshots.SelectMany(s => s.Snapshot.Elements))
+        {
+            categoryTotals.TryGetValue(element.CategoryKey, out int total);
+            categoryTotals[element.CategoryKey] = total + 1;
+            foreach (var parameter in element.Parameters)
+            {
+                string identity = parameter.Definition.Identity;
+                if (!withByParameter.TryGetValue(identity, out var perCategory))
+                    withByParameter[identity] = perCategory = new Dictionary<string, int>(StringComparer.Ordinal);
+                perCategory.TryGetValue(element.CategoryKey, out int with);
+                perCategory[element.CategoryKey] = with + 1;
+                if (!parameter.CanWrite) continue;
+                writableByParameter.TryGetValue(identity, out int writable);
+                writableByParameter[identity] = writable + 1;
+            }
+        }
+        var categoryOrder = categoryTotals.Select(t => (t.Key, Name: categoryNames.TryGetValue(t.Key, out var name) ? name : t.Key, Total: t.Value))
+            .OrderBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         Parameters.Clear();
         foreach (var group in definitions)
         {
@@ -328,9 +558,16 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
             string sourceNames = string.Join(", ", group.Select(p => p.SourceName).Distinct());
             var namesakes = definitions.Where(g => g.First().Definition.Name == definition.Name && g.First().Definition.Scope == definition.Scope)
                 .Select(g => (Definition: g.First().Definition, Sources: string.Join(", ", g.Select(p => p.SourceName).Distinct()))).ToList();
-            Parameters.Add(new ParameterChoice(definition, sourceNames, namesakes.Count > 1, group.Any(p => p.IsHost),
-                Qualify(definition, sourceNames, namesakes)));
+            var choice = new ParameterChoice(definition, sourceNames, namesakes.Count > 1, group.Any(p => p.IsHost),
+                Qualify(definition, sourceNames, namesakes));
+            withByParameter.TryGetValue(definition.Identity, out var counts);
+            writableByParameter.TryGetValue(definition.Identity, out int writableCount);
+            choice.SetUsage(categoryOrder.Select(c => new CategoryCoverage(c.Name, counts != null && counts.TryGetValue(c.Key, out int n) ? n : 0, c.Total)).ToList(),
+                counts?.Values.Sum() ?? 0, writableCount);
+            choice.PropertyChanged += (_, e) => OnParameterChanged(choice, e);
+            Parameters.Add(choice);
         }
+        RefreshParameterView();
         Columns.Clear(); SelectedColumn = null;
         Filters = CreateFilterEditor();
         _snapshots = snapshots; CatalogReady = true;
@@ -388,16 +625,28 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     private GroupEditor CreateFilterEditor() => new(Parameters.ToList(), InvalidateExportPreview, OnlyHostFilterParameters);
     private void AddColumns()
     {
-        foreach (var parameter in Parameters.Where(p => p.IsSelected))
+        var pending = Parameters.Where(p => p.IsSelected && !p.IsColumn).ToList();
+        if (Columns.Count + pending.Count > MaxCsvColumns)
+            throw new InvalidOperationException($"El CSV admite como máximo {MaxCsvColumns} columnas. Ya hay {Columns.Count} y marcó {pending.Count} más; desmarque algunos parámetros.");
+        int hiddenAdded = pending.Count(p => !IsParameterVisible(p));
+        _suppressParameterEvents = true;
+        try { AddSelectedColumns(); }
+        finally { _suppressParameterEvents = false; }
+        RefreshParameterView();
+        Status = $"{Columns.Count} columnas seleccionadas. Puede cambiar sus encabezados y orden." +
+            (hiddenAdded > 0 ? $" Se incluyeron {hiddenAdded} parámetros marcados que estaban ocultos por la búsqueda o los filtros." : "");
+    }
+    private void AddSelectedColumns()
+    {
+        foreach (var parameter in Parameters.Where(p => p.IsSelected).ToList())
         {
-            if (Columns.Any(c => c.Parameter.Definition.Identity == parameter.Definition.Identity)) continue;
+            if (Columns.Any(c => c.Parameter.Definition.Identity == parameter.Definition.Identity)) { parameter.IsSelected = false; continue; }
             string root = parameter.Definition.Name + (parameter.Definition.Scope == ParameterScope.Type ? " [Tipo]" : "");
             string header = root; int suffix = 2;
             while (Columns.Any(c => c.Header.Equals(header, StringComparison.OrdinalIgnoreCase)) || header.StartsWith("__", StringComparison.Ordinal)) header = root.TrimStart('_') + " (" + suffix++ + ")";
             AddColumn(parameter, header);
             parameter.IsSelected = false;
         }
-        Status = $"{Columns.Count} columnas seleccionadas. Puede cambiar sus encabezados y orden.";
     }
     private void AddColumn(ParameterChoice choice, string header)
     {
@@ -405,12 +654,52 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         column.PropertyChanged += (_, _) => InvalidateExportPreview();
         Columns.Add(column);
     }
+    private bool CanMoveColumns(int offset)
+    {
+        var indexes = _selectedColumns.Select(c => Columns.IndexOf(c)).Where(i => i >= 0).OrderBy(i => i).ToList();
+        if (indexes.Count == 0) return false;
+        // A block already packed against the edge cannot move further.
+        return offset < 0 ? indexes[indexes.Count - 1] >= indexes.Count : indexes[0] < Columns.Count - indexes.Count;
+    }
+    /// <summary>Moves every selected column one place, keeping their relative order.</summary>
     private void MoveColumn(int offset)
     {
-        if (SelectedColumn == null) return;
-        int index = Columns.IndexOf(SelectedColumn), target = index + offset;
-        if (index >= 0 && target >= 0 && target < Columns.Count) Columns.Move(index, target);
-        RefreshCommands();
+        var selected = new HashSet<ColumnEditor>(_selectedColumns);
+        if (selected.Count == 0) return;
+        var kept = _selectedColumns.ToList();
+        if (offset < 0)
+        {
+            for (int i = 1; i < Columns.Count; i++)
+                if (selected.Contains(Columns[i]) && !selected.Contains(Columns[i - 1])) Columns.Move(i, i - 1);
+        }
+        else
+        {
+            for (int i = Columns.Count - 2; i >= 0; i--)
+                if (selected.Contains(Columns[i]) && !selected.Contains(Columns[i + 1])) Columns.Move(i, i + 1);
+        }
+        SetSelectedColumns(kept);
+        ColumnSelectionRequested?.Invoke(this, EventArgs.Empty);
+    }
+    private void RemoveColumns()
+    {
+        var selected = _selectedColumns.ToList();
+        foreach (var column in selected) Columns.Remove(column);
+        SetSelectedColumns(Array.Empty<ColumnEditor>());
+        ColumnSelectionRequested?.Invoke(this, EventArgs.Empty);
+        Status = selected.Count == 1 ? "Se quitó 1 columna." : $"Se quitaron {selected.Count} columnas.";
+    }
+    private void DeletePreset()
+    {
+        var preset = SelectedPreset;
+        if (preset == null) return;
+        if (!Confirm("Se eliminará el preset guardado «" + preset.Name + "» de esta PC. No se puede deshacer.\n\nLas columnas y filtros que tiene ahora en la ventana no cambian. ¿Eliminar?")) return;
+        // Only files of the preset folder listed by RefreshPresets are ever deleted.
+        if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(preset.Path)), Path.GetFullPath(_presetFolder).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("El preset no está en la carpeta de presets de Kebimsky. No se eliminó.");
+        File.Delete(preset.Path);
+        SelectedPreset = null;
+        RefreshPresets();
+        Status = "Preset eliminado: " + preset.Name + ". La configuración actual de la ventana no cambió.";
     }
     private Preset CurrentPreset()
     {
@@ -453,15 +742,30 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         var order = Enumerable.Range(0, headers.Count).Where(i => !headers[i].StartsWith("__", StringComparison.Ordinal))
             .Concat(Enumerable.Range(0, headers.Count).Where(i => headers[i].StartsWith("__", StringComparison.Ordinal))).ToList();
         foreach (var index in order) table.Columns.Add(headers[index], typeof(string));
+        bool notApplicable = false;
         foreach (var export in exports)
         {
+            var manifest = export.Bundle.Manifest;
+            int reserved = headers.Count - manifest.Columns.Count, rowIndex = 0;
             var rows = CsvCodec.Parse(export.Bundle.Csv, export.Bundle.Manifest.Delimiter[0]);
             var origin = new List<object> { export.Source.Name };
             if (mixedUnits.Count > 0) origin.Add(string.Join("; ", export.Bundle.Manifest.Columns.Where(c => mixedUnits.Contains(c.Parameter.Identity))
                 .Select(c => c.Header + ": " + (c.Parameter.UnitLabel.Length > 0 ? c.Parameter.UnitLabel : c.Parameter.UnitId))));
             foreach (var row in rows.Skip(1).Take(MaxPreviewRows - table.Rows.Count))
-                table.Rows.Add(origin.Concat(order.Select(i => (object)row[i])).ToArray());
+            {
+                // The manifest has a cell only where the element really has the parameter.
+                var present = new HashSet<string>(manifest.Rows[rowIndex++].Cells.Select(c => c.ColumnIdentity), StringComparer.Ordinal);
+                var values = new List<object>(origin);
+                foreach (int i in order)
+                {
+                    bool missing = i >= reserved && !present.Contains(manifest.Columns[i - reserved].Parameter.Identity);
+                    notApplicable |= missing;
+                    values.Add(missing ? NotApplicableText : row[i]);
+                }
+                table.Rows.Add(values.ToArray());
+            }
         }
+        _previewHasNotApplicable = notApplicable;
         ExportPreview = table.DefaultView;
         _exportPreviewTotal = exports.Sum(e => e.Bundle.Manifest.Rows.Count);
         ApplyPreviewFilter();
@@ -477,7 +781,8 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         catch (Exception ex) when (ex is EvaluateException || ex is SyntaxErrorException) { view.RowFilter = ""; }
         int shown = view.Count, sampled = view.Table.Rows.Count;
         ExportPreviewSummary = (text.Length == 0 ? $"{sampled} filas" : $"{shown} de {sampled} filas coinciden con «{text}»") +
-            (_exportPreviewTotal > sampled ? $" · muestra de las primeras {sampled} de {_exportPreviewTotal} filas que se exportarán" : $" · se exportarán {_exportPreviewTotal} filas");
+            (_exportPreviewTotal > sampled ? $" · muestra de las primeras {sampled} de {_exportPreviewTotal} filas que se exportarán" : $" · se exportarán {_exportPreviewTotal} filas") +
+            (_previewHasNotApplicable ? $" · «{NotApplicableText}»: el elemento no tiene ese parámetro; en el CSV la celda queda vacía" : "");
     }
     /// <summary>Case-insensitive "contains" across every preview column, with DataView expression escaping.</summary>
     internal static string PreviewRowFilter(DataTable table, string text)
@@ -762,7 +1067,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
         }
         return current;
     }
-    private static bool Confirm(string message) => MessageBox.Show(message, "Kebimsky", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+    private static bool Confirm(string message) => ConfirmOverride != null ? ConfirmOverride(message) : MessageBox.Show(message, "Kebimsky", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
     /// <summary>
     ///     Starts an operation that may wait for Revit. Revit external commands run without a WPF synchronization
     ///     context, so one is installed while the operation starts: every continuation then resumes on this window's thread.
@@ -784,7 +1089,7 @@ public sealed class RevitCsvBridgeViewModel : ObservableObject
     private void SetBusy(int delta)
     {
         _busy = Math.Max(0, _busy + delta);
-        OnPropertyChanged(nameof(IsBusy)); OnPropertyChanged(nameof(IsIdle));
+        OnPropertyChanged(nameof(IsBusy)); OnPropertyChanged(nameof(IsIdle)); OnPropertyChanged(nameof(IsBusyWithoutProgress));
         RefreshCommands();
     }
     private void ReportError(Exception ex)

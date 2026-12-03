@@ -11,11 +11,19 @@ namespace Kebimsky.Views;
 public sealed partial class ExportPreviewWindow
 {
     private static readonly BooleanToVisibilityConverter VisibleWhenTrue = new();
+    private static readonly System.Windows.Media.Brush NotApplicableBrush = CreateNotApplicableBrush();
+    private static System.Windows.Media.Brush CreateNotApplicableBrush()
+    {
+        var brush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x9A, 0xA7, 0xB1));
+        brush.Freeze();
+        return brush;
+    }
 
     public ExportPreviewWindow(RevitCsvBridgeViewModel viewModel)
     {
         WpfWindowResources.Initialize(this, InitializeComponent, "views/exportpreviewwindow.xaml");
         DataContext = viewModel;
+        PreviewMouseWheel += (_, e) => RevitCsvBridgeView.HandleZoomWheel(viewModel, e);
     }
 
     private void OnAutoGeneratingColumn(object sender, DataGridAutoGeneratingColumnEventArgs e)
@@ -28,6 +36,16 @@ public sealed partial class ExportPreviewWindow
         // Generated bindings use the header as a property path, which breaks with dots, slashes or brackets.
         if (e.Column is DataGridBoundColumn bound)
             bound.Binding = new Binding { Path = new PropertyPath("[" + EscapeIndexer(name) + "]"), Mode = BindingMode.OneWay };
+        if (e.Column is DataGridTextColumn text)
+        {
+            // Cells of elements that do not have the parameter are shown greyed out.
+            var style = new Style(typeof(TextBlock));
+            var trigger = new DataTrigger { Binding = new Binding { Path = new PropertyPath("[" + EscapeIndexer(name) + "]") }, Value = RevitCsvBridgeViewModel.NotApplicableText };
+            trigger.Setters.Add(new Setter(TextBlock.ForegroundProperty, NotApplicableBrush));
+            trigger.Setters.Add(new Setter(TextBlock.FontStyleProperty, FontStyles.Italic));
+            style.Triggers.Add(trigger);
+            text.ElementStyle = style;
+        }
         if (name.StartsWith("__", System.StringComparison.Ordinal))
             BindingOperations.SetBinding(e.Column, DataGridColumn.VisibilityProperty,
                 new Binding(nameof(RevitCsvBridgeViewModel.ShowTechnicalColumns)) { Source = DataContext, Converter = VisibleWhenTrue });

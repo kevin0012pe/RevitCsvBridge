@@ -1,5 +1,45 @@
 # Comprobaciones de Kebimsky y entregas anteriores
 
+## Progreso, Cancelar y catálogo de vínculos en la exportación CSRT/COBie — 0.1.0-preview.29 — 02/12/2026
+
+- La exportación larga se ejecuta por tramos de unos 150 ms (un `ExternalEvent` por tramo) con barra de progreso y botón «Cancelar». El resumen JSON añade `VinculosDeParametros` y `ParametrosSinVinculoDeProyecto`. El formato del CSV no cambia.
+- Ejecutado: 71/71 pruebas del núcleo en .NET Framework 4.8 y .NET 8 (una nueva: avance por tramos en las tres etapas, progreso que no retrocede, cancelación sin tocar el archivo anterior ni dejar temporales, mismo contenido byte a byte que la escritura de una vez, catálogo de vínculos en el JSON). UiSmoke: progreso a 100 %, «Cancelar» habilitado con el resto de órdenes en espera, cancelación que conserva la exportación anterior (captura `exportar-largo-progreso.png`).
+- Entrega `0.1.0-preview.29` (MSI `0.1.29`) generada con `BuildPackage.ps1` para Revit 2023 y 2025 (pruebas del núcleo, UiSmoke, ElementToolsUiSmoke, carga WPF de 2025 y verificación de ambos MSI) e instalada el 02/12/2026 en `Kebimsky/0.1.0-preview.29`; hashes verificados y un único registro por año. Siguen las dos advertencias CS0649 de preview.28. Generada desde el árbol de trabajo sin confirmar sobre `7ea6f1a`.
+- No ejecutado en Revit: `RevitLongExportService` y `RevitLongExportSession` siguen solo compilados contra las API de 2023 y 2025. Pendiente: que la ventana se repinte y acepte «Cancelar» entre tramos, la detención al editar el modelo durante la lectura (`DocumentChanged`), la lectura de `ParameterBindings` y todo lo pendiente de preview.28.
+
+## Exportación CSRT/COBie en formato largo — 0.1.0-preview.28 — 02/12/2026
+
+- Nueva exportación de solo lectura (botón «Exportar CSRT/COBie…», opción «Solo la selección») según `ESPEC_Llenado_NoAplica_CSV.md`, sección 5. No aplica reglas de llenado ni escribe en el modelo.
+- Ejecutado: 70/70 pruebas del núcleo (dos nuevas: vacío frente a 0, texto con `;`, comillas, salto de línea y Unicode, espacios, resumen JSON, dos exportaciones con la misma huella, rechazo de filas desordenadas, repetidas o incoherentes conservando el archivo anterior). UiSmoke con el flujo estimar → confirmar → escribir sobre un modelo simulado.
+- Entrega `0.1.0-preview.28` (MSI `0.1.28`) generada con `BuildPackage.ps1` para Revit 2023 y 2025 e instalada el 02/12/2026 en `Kebimsky/0.1.0-preview.28`; hashes verificados y un único registro por año. La compilación deja dos advertencias CS0649 por los campos `ConfirmOverride` y `LongExportPathOverride`, que solo asignan las pruebas. Generada desde el árbol de trabajo sin confirmar sobre `7ea6f1a`.
+- No ejecutado: la lectura real de Revit (`RevitLongExportService`) solo está compilada contra las API de 2023 y 2025. Fases, grupos, worksets, propietario, `VariaEnGrupos`, unidades y rendimiento en un modelo grande están pendientes de prueba en Revit.
+- Pendiente en Revit: exportar una selección pequeña y contrastar 5–10 filas con las propiedades del elemento; exportar dos veces sin cambios y comparar `Sha256Csv`; exportar todo el modelo y revisar tiempo, tamaño y advertencias del resumen.
+
+## Parámetros CSV: selección múltiple de columnas y eliminar presets — 0.1.0-preview.27 — 02/12/2026
+
+- Columnas del CSV: selección con Mayús/Ctrl; Subir, Bajar y Quitar actúan sobre todas las seleccionadas y conservan la selección.
+- Presets: botón «Eliminar» con confirmación; solo borra archivos de la carpeta de presets y no cambia la configuración abierta.
+- Ejecutado: UiSmoke con comprobaciones nuevas de ambos puntos y de que la fila de presets sigue en una línea.
+- Entrega `0.1.0-preview.27` (MSI `0.1.27`) generada con `BuildPackage.ps1` para Revit 2023 y 2025 e instalada el 02/12/2026 en `Kebimsky/0.1.0-preview.27`. Generada desde el árbol de trabajo sin confirmar sobre `7ea6f1a`.
+- Pendiente en Revit: seleccionar varias columnas con el ratón y moverlas; eliminar un preset real.
+
+## Parámetros CSV: cobertura, candado y categorías planificables — 0.1.0-preview.26 — 02/12/2026
+
+- Categorías: «Solo planificables» (`ViewSchedule.IsValidCategoryForSchedule`, más planos y vistas), activo al inicio.
+- Parámetros: cobertura por categoría («2/3 categorías» y detalle por elementos en el tooltip), candado de solo lectura total o parcial con su motivo, «Ver solo marcados», «Solo comunes a todas», «Ocultar solo lectura», «Marcar visibles», «Ninguno», contador y marca «ya es columna». Aviso al superar 256 columnas.
+- Vista previa: «— no aplica —» en las celdas de elementos sin el parámetro, tomado del manifiesto; el CSV y el JSON no cambian.
+- Ejecutado: UiSmoke con comprobaciones nuevas para todo lo anterior (capturas `exportar-cobertura.png` y `vista-previa-no-aplica.png`).
+- Entrega `0.1.0-preview.26` (MSI `0.1.26`) generada con `BuildPackage.ps1` para Revit 2023 y 2025 (68/68 pruebas del núcleo, UiSmoke y carga WPF de 2025) e instalada el 02/12/2026 en `Kebimsky/0.1.0-preview.26`; hashes verificados y un único registro por año. Generada desde el árbol de trabajo sin confirmar sobre `7ea6f1a`.
+- Pendiente en Revit: comprobar que «Solo planificables» quita cámaras, camino de sol y puntos base y conserva muros, suelos, planos y vistas; revisar candados (Área, Altura desconectada) y la cobertura en un modelo real.
+
+## Parámetros CSV: diseño ajustable — 0.1.0-preview.25 — 01/12/2026
+
+- Presets en una sola fila; cuatro divisores arrastrables (columna izquierda, origen/categorías, parámetros/columnas y parámetros/filtros); tamaño de 90 % a 160 % para la ventana y la vista previa, también con Ctrl + rueda; tamaño de ventana, divisores y tamaño del texto guardados por usuario.
+- Las categorías con el mismo nombre en Revit se distinguen (las dos «Vistas»: `OST_Views` y `OST_Viewers`), y «Ver solo marcadas» oculta al momento la categoría que se desmarca.
+- Ejecutado: compilación `Release.R23` y `Release.R25` sin errores ni advertencias; UiSmoke correcto para 2023 y 2025, con comprobaciones de la fila de presets, los cuatro divisores, el tamaño del texto, los nombres de categoría y el filtro de marcadas. UiSmoke usa un archivo de diseño temporal y no toca el del usuario.
+- Entrega `0.1.0-preview.25` (MSI `0.1.25`) generada con `BuildPackage.ps1` para Revit 2023 y 2025, con todas sus comprobaciones (incluida la carga WPF de 2025) y ambos MSI verificados. Instalada el 01/12/2026 para el usuario actual en `Kebimsky/0.1.0-preview.25`; hashes verificados y un único registro por año. Generada desde el árbol de trabajo sin confirmar sobre `7ea6f1a`.
+- Pendiente en Revit: arrastrar los divisores, cerrar y volver a abrir la ventana (debe recordar medidas y tamaño), y comprobar las dos «Vistas» en un modelo real.
+
 ## Parámetros CSV: ventana no modal y mejoras de Exportar — 01/12/2026 (sin entrega)
 
 - **Ventana no modal:** Parámetros CSV ya no bloquea Revit. Las lecturas y escrituras pasan por un ExternalEvent (`RevitGatewayDispatcher`); el resultado vuelve al hilo de la ventana mediante su Dispatcher. Mientras Revit procesa, la ventana desactiva sus controles. Una sola ventana por sesión, cerrada al cerrar su proyecto o Revit.

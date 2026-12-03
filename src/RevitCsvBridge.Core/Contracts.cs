@@ -37,6 +37,10 @@ namespace RevitCsvBridge.Core
         public string Name { get; set; } = "";
         /// <summary>False for annotation, analytical and internal categories; used only to filter the list.</summary>
         public bool IsModel { get; set; } = true;
+        /// <summary>Revit BuiltInCategory name (for example OST_Viewers); used to tell apart categories with the same name.</summary>
+        public string BuiltInName { get; set; } = "";
+        /// <summary>True when Revit can list the category in a schedule, sheet list or view list.</summary>
+        public bool IsSchedulable { get; set; } = true;
     }
     public sealed class ParameterDefinition
     {

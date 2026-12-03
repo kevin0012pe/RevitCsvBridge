@@ -15,8 +15,22 @@ using ElementRecord = RevitCsvBridge.Core.ElementRecord;
 namespace Kebimsky.Services
 {
     /// <summary>Project-only Revit adapter. Construct and call on the external command's Revit thread.</summary>
-    public sealed class RevitModelService : IModelGateway
+    public sealed class RevitModelService : IModelGateway, ILongExportSource
     {
+        public LongExportEstimate EstimateLongExport(bool selectionOnly)
+        {
+            EnsureHostContext();
+            return new RevitLongExportService(_document).Estimate(selectionOnly);
+        }
+
+        public ILongExportSession BeginLongExport(bool selectionOnly, string csvPath)
+        {
+            EnsureHostContext();
+            var job = new RevitLongExportService(_document).Begin(selectionOnly, csvPath);
+            try { return new RevitLongExportSession(job, _document, EnsureHostContext); }
+            catch { job.Dispose(); throw; }
+        }
+
         private readonly Document _document;
         private readonly int _threadId;
         private readonly RevitParameterAccessor _parameters;
@@ -185,7 +199,8 @@ namespace Kebimsky.Services
                 return collector.Where(IsEligible).Select(e => e.Category)
                     .Where(category => !onlyBuiltIn || category.BuiltInCategory != BuiltInCategory.INVALID)
                     .GroupBy(c => ElementIds.GetValue(c.Id))
-                    .Select(g => new CategoryInfo { Key = CategoryKey(g.First()), Name = g.First().Name, IsModel = IsModelCategory(g.First()) })
+                    .Select(g => new CategoryInfo { Key = CategoryKey(g.First()), Name = g.First().Name, IsModel = IsModelCategory(g.First()), IsSchedulable = IsSchedulableCategory(g.First()),
+                        BuiltInName = g.First().BuiltInCategory == BuiltInCategory.INVALID ? "" : g.First().BuiltInCategory.ToString() })
                     .OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
@@ -473,6 +488,14 @@ namespace Kebimsky.Services
         // Internal categories such as <Boceto> are model-typed but never useful for parameter exchange.
         private static bool IsModelCategory(Category category) =>
             category.CategoryType == CategoryType.Model && !category.Name.StartsWith("<", StringComparison.Ordinal);
+
+        // Revit's own list for schedules, plus sheets and views (sheet list and view list).
+        private static bool IsSchedulableCategory(Category category)
+        {
+            if (category.BuiltInCategory == BuiltInCategory.OST_Sheets || category.BuiltInCategory == BuiltInCategory.OST_Views) return true;
+            try { return ViewSchedule.IsValidCategoryForSchedule(category.Id); }
+            catch (Autodesk.Revit.Exceptions.ApplicationException) { return false; }
+        }
 
         internal static string CategoryKey(Category category) => ElementIds.GetValue(category.Id).ToString(CultureInfo.InvariantCulture);
 
