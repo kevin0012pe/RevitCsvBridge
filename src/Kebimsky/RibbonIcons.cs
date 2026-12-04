@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
 // The project imports Autodesk.Revit.DB globally, which also defines Color and Point.
@@ -8,44 +7,66 @@ using Point = System.Windows.Point;
 namespace Kebimsky;
 
 /// <summary>
-///     Vector ribbon icons that share one theme: a rounded tile with a gradient in the panel color,
-///     a white object and, where the command acts on that object, a round action badge at the bottom right.
+///     Vector ribbon icons that share one theme, «plano técnico»: navy line drawings on a transparent
+///     background with a single amber accent. Tools still in beta are drawn muted, towards gray.
+///     Each icon has a light and a dark ribbon variant.
 /// </summary>
 public static class RibbonIcons
 {
-    private static readonly (Color Light, Color Dark) Data = (Color.FromRgb(46, 168, 110), Color.FromRgb(19, 112, 70));
-    private static readonly (Color Light, Color Dark) Elements = (Color.FromRgb(52, 140, 206), Color.FromRgb(22, 90, 150));
-    private static readonly (Color Light, Color Dark) Cleanup = (Color.FromRgb(232, 120, 72), Color.FromRgb(178, 64, 44));
-    private static readonly (Color Light, Color Dark) Sheets = (Color.FromRgb(120, 100, 214), Color.FromRgb(74, 56, 160));
+    private sealed class Palette
+    {
+        public Palette(Color ink, Color soft, Color accent, Color paper, Color alert)
+        {
+            Ink = Brush(ink); Soft = Brush(soft); Accent = Brush(accent); Paper = Brush(paper); Alert = Brush(alert);
+        }
+
+        public Brush Ink { get; }
+        public Brush Soft { get; }
+        public Brush Accent { get; }
+        public Brush Paper { get; }
+        public Brush Alert { get; }
+
+        private static Brush Brush(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
+    }
+
+    private static readonly Color LightInk = Color.FromRgb(0x1F, 0x3A, 0x5F), LightSoft = Color.FromRgb(0x93, 0xA3, 0xB8),
+        LightAccent = Color.FromRgb(0xF2, 0xA3, 0x3A), LightPaper = Colors.White, LightAlert = Color.FromRgb(0xD6, 0x45, 0x45),
+        LightGray = Color.FromRgb(0xA6, 0xAD, 0xB7);
+    private static readonly Color DarkInk = Color.FromRgb(0xDC, 0xE6, 0xF2), DarkSoft = Color.FromRgb(0x7D, 0x88, 0x96),
+        DarkAccent = Color.FromRgb(0xF7, 0xB9, 0x55), DarkPaper = Color.FromRgb(0x2B, 0x31, 0x3A), DarkAlert = Color.FromRgb(0xF0, 0x70, 0x70),
+        DarkGray = Color.FromRgb(0x8A, 0x93, 0x9E);
 
     /// <summary>Names of every icon, in ribbon order.</summary>
     public static IReadOnlyList<string> Names { get; } = new[] { "Csv", "Select", "ChangeType", "CleanTags", "Move", "TitleBlock" };
 
-    /// <summary>Returns the icon at 32 × 32 (large) or 16 × 16 (small) device-independent pixels.</summary>
-    public static ImageSource Get(string name, bool large = true) => name switch
-    {
-        "Csv" => Create(Data, Csv, large),
-        "Select" => Create(Elements, Select, large),
-        "ChangeType" => Create(Elements, ChangeType, large),
-        "CleanTags" => Create(Cleanup, CleanTags, large),
-        "Move" => Create(Elements, Move, large),
-        "TitleBlock" => Create(Sheets, TitleBlock, large),
-        _ => throw new ArgumentOutOfRangeException(nameof(name), name, "Icono desconocido.")
-    };
+    /// <summary>Tools still in beta; their icons are drawn muted.</summary>
+    public static IReadOnlyList<string> BetaNames { get; } = new[] { "Csv", "Move", "TitleBlock" };
 
-    private static ImageSource Create((Color Light, Color Dark) palette, Action<DrawingContext, (Color Light, Color Dark)> glyph, bool large)
+    /// <summary>Returns the icon at 32 × 32 (large) or 16 × 16 (small) device-independent pixels, for a light or dark ribbon.</summary>
+    public static ImageSource Get(string name, bool large = true, bool dark = false)
     {
+        Action<DrawingContext, Palette, bool> glyph = name switch
+        {
+            "Csv" => Csv,
+            "Select" => Select,
+            "ChangeType" => ChangeType,
+            "CleanTags" => CleanTags,
+            "Move" => Move,
+            "TitleBlock" => TitleBlock,
+            _ => throw new ArgumentOutOfRangeException(nameof(name), name, "Icono desconocido.")
+        };
         var drawing = new DrawingGroup();
         using (var context = drawing.Open())
         {
             if (!large) context.PushTransform(new ScaleTransform(0.5, 0.5));
             // Transparent frame: keeps the image exactly 32 × 32 whatever the glyph covers.
             context.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 32, 32));
-            var tile = new LinearGradientBrush(palette.Light, palette.Dark, new Point(0, 0), new Point(0, 1));
-            context.DrawRoundedRectangle(tile, new Pen(new SolidColorBrush(Shade(palette.Dark, 0.82)), 1), new Rect(1.5, 1.5, 29, 29), 7, 7);
-            var shine = new LinearGradientBrush(Color.FromArgb(70, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), new Point(0, 0), new Point(0, 1));
-            context.DrawRoundedRectangle(shine, null, new Rect(2.5, 2.5, 27, 13), 6, 6);
-            glyph(context, palette);
+            glyph(context, CreatePalette(dark, BetaNames.Contains(name)), large);
             if (!large) context.Pop();
         }
         drawing.Freeze();
@@ -54,105 +75,83 @@ public static class RibbonIcons
         return image;
     }
 
-    // Data panel: a CSV sheet with a header row and comma-separated cells, plus import/export arrows.
-    private static void Csv(DrawingContext context, (Color Light, Color Dark) palette)
+    private static Palette CreatePalette(bool dark, bool beta)
     {
-        var ink = new SolidColorBrush(palette.Dark);
-        var paper = Geometry.Parse("M 4.5,4.5 L 16,4.5 L 20.5,9 L 20.5,27 L 4.5,27 Z");
-        context.DrawGeometry(Brushes.White, null, paper);
-        context.DrawGeometry(new SolidColorBrush(Shade(palette.Light, 0.75)), null, Geometry.Parse("M 16,4.5 L 16,9 L 20.5,9 Z"));
-        var grid = new Pen(new SolidColorBrush(Color.FromArgb(150, palette.Dark.R, palette.Dark.G, palette.Dark.B)), 1);
-        foreach (var y in new[] { 13, 16.5 }) context.DrawLine(grid, new Point(6.5, y), new Point(18.5, y));
-        context.DrawLine(grid, new Point(10.5, 10), new Point(10.5, 19));
-        context.DrawLine(grid, new Point(14.5, 10), new Point(14.5, 19));
-        context.DrawRectangle(ink, null, new Rect(6.5, 7.5, 8, 2.2));
-        var label = Text("CSV", 6.4, FontWeights.Black);
-        var bounds = label.Bounds;
-        context.PushTransform(new TranslateTransform(12.3 - (bounds.Left + bounds.Width / 2), 25.2 - bounds.Bottom));
-        context.DrawGeometry(ink, null, label);
-        context.Pop();
-        Badge(context, palette, "M 21.2,22.6 L 21.2,27.4 M 19.4,25.6 L 21.2,27.4 L 23,25.6 M 26.8,27.4 L 26.8,22.6 M 25,24.4 L 26.8,22.6 L 28.6,24.4");
+        Color ink = dark ? DarkInk : LightInk, soft = dark ? DarkSoft : LightSoft, accent = dark ? DarkAccent : LightAccent,
+            paper = dark ? DarkPaper : LightPaper, alert = dark ? DarkAlert : LightAlert, gray = dark ? DarkGray : LightGray;
+        if (!beta) return new Palette(ink, soft, accent, paper, alert);
+        // Beta: every color moves most of the way to a neutral gray, keeping only a hint of its hue.
+        return new Palette(Mix(ink, gray, 0.72), Mix(soft, gray, 0.5), Mix(accent, gray, 0.62), paper, Mix(alert, gray, 0.62));
     }
 
-    // Elements panel: a dashed selection window and a pointer.
-    private static void Select(DrawingContext context, (Color Light, Color Dark) palette)
+    // Data panel: a table with an accent header row, plus export (down) and import (up) arrows.
+    private static void Csv(DrawingContext context, Palette palette, bool large)
     {
-        var dashed = new Pen(Brushes.White, 2) { DashStyle = new DashStyle(new[] { 1.6, 1.2 }, 0), DashCap = PenLineCap.Flat };
-        context.DrawRoundedRectangle(null, dashed, new Rect(6, 6, 16, 14), 1.5, 1.5);
-        context.DrawRectangle(new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)), null, new Rect(7.5, 7.5, 13, 11));
-        var pointer = Geometry.Parse("M 15,12.5 L 15,27.5 L 18.8,24 L 21.4,29.2 L 24,28 L 21.5,22.8 L 26.6,22.4 Z");
-        context.DrawGeometry(Brushes.White, new Pen(new SolidColorBrush(palette.Dark), 1.4) { LineJoin = PenLineJoin.Round }, pointer);
+        context.DrawRoundedRectangle(palette.Paper, null, new Rect(4, 4, 24, 17), 2, 2);
+        context.DrawGeometry(palette.Accent, null, Geometry.Parse("M 5,5 L 27,5 L 27,10 L 5,10 Z"));
+        context.DrawGeometry(null, Line(palette.Ink, 1.5), Geometry.Parse(large
+            ? "M 4,10 L 28,10 M 4,15.5 L 28,15.5 M 12,10 L 12,21 M 20,10 L 20,21"
+            : "M 4,10 L 28,10 M 16,10 L 16,21"));
+        context.DrawRoundedRectangle(null, Line(palette.Ink, 2), new Rect(4, 4, 24, 17), 2, 2);
+        context.DrawGeometry(null, Line(palette.Accent, 2), Geometry.Parse(
+            "M 10,24 L 10,29 M 7.5,26.5 L 10,29 L 12.5,26.5 M 22,29 L 22,24 M 19.5,26.5 L 22,24 L 24.5,26.5"));
     }
 
-    // Elements panel: a family block whose type is swapped.
-    private static void ChangeType(DrawingContext context, (Color Light, Color Dark) palette)
+    // Elements panel: a dashed selection window and an accent pointer.
+    private static void Select(DrawingContext context, Palette palette, bool large)
     {
-        var top = Geometry.Parse("M 15,5.5 L 24,10 L 15,14.5 L 6,10 Z");
-        var left = Geometry.Parse("M 6,10 L 15,14.5 L 15,25 L 6,20.5 Z");
-        var right = Geometry.Parse("M 24,10 L 15,14.5 L 15,25 L 24,20.5 Z");
-        context.DrawGeometry(Brushes.White, null, top);
-        context.DrawGeometry(new SolidColorBrush(Color.FromArgb(215, 255, 255, 255)), null, left);
-        context.DrawGeometry(new SolidColorBrush(Color.FromArgb(150, 255, 255, 255)), null, right);
-        SwapBadge(context, palette);
+        var dashed = Line(palette.Ink, 2);
+        dashed.DashStyle = new DashStyle(new[] { 1.5, 1.5 }, 0);
+        dashed.DashCap = PenLineCap.Flat;
+        context.DrawRoundedRectangle(null, dashed, new Rect(4, 4, 19, 16), 1.5, 1.5);
+        context.DrawGeometry(palette.Accent, Line(palette.Paper, 1.5),
+            Geometry.Parse("M 15,12 L 15,28 L 19,24.4 L 21.6,30 L 24.4,28.7 L 21.8,23.2 L 27.2,22.8 Z"));
     }
 
-    // Cleanup panel: a tag with an orphan "?" that gets cleaned.
-    private static void CleanTags(DrawingContext context, (Color Light, Color Dark) palette)
+    // Elements panel: one type (square) swapped for another (accent circle).
+    private static void ChangeType(DrawingContext context, Palette palette, bool large)
     {
-        var tag = Geometry.Parse("M 5.5,9 L 5.5,20.5 L 16.5,20.5 L 22.5,14.75 L 16.5,9 Z");
-        context.DrawGeometry(Brushes.White, null, tag);
-        context.DrawEllipse(new SolidColorBrush(palette.Light), null, new Point(18.2, 14.75), 1.3, 1.3);
-        var mark = Text("?", 9.5, FontWeights.Black);
-        var bounds = mark.Bounds;
-        context.PushTransform(new TranslateTransform(11 - (bounds.Left + bounds.Width / 2), 14.75 - (bounds.Top + bounds.Height / 2)));
-        context.DrawGeometry(new SolidColorBrush(palette.Dark), null, mark);
-        context.Pop();
-        Badge(context, palette, "M 21.4,25 L 23.3,26.9 L 27,23.1");
+        context.DrawRoundedRectangle(palette.Paper, Line(palette.Ink, 2), new Rect(4, 4, 12, 12), 1.5, 1.5);
+        context.DrawEllipse(palette.Accent, null, new Point(22, 22), 6, 6);
+        context.DrawGeometry(null, Line(palette.Accent, 2), Geometry.Parse("M 20,5 C 24,5 27,8 27,12 M 24.5,9.5 L 27,12 L 29.5,9.5"));
+        context.DrawGeometry(null, Line(palette.Ink, 2), Geometry.Parse("M 12,27 C 8,27 5,24 5,20 M 2.5,22.5 L 5,20 L 7.5,22.5"));
     }
 
-    // Elements panel: a selected block moved by a fixed distance along the view axes.
-    private static void Move(DrawingContext context, (Color Light, Color Dark) palette)
+    // Elements panel: a tag showing «?» and the cross that removes it.
+    private static void CleanTags(DrawingContext context, Palette palette, bool large)
     {
-        context.DrawRoundedRectangle(Brushes.White, null, new Rect(11.5, 11.5, 9, 9), 1.5, 1.5);
-        var pen = new Pen(Brushes.White, 2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-        context.DrawGeometry(null, pen, Geometry.Parse(
-            "M 16,9 L 16,5 M 13.5,7.5 L 16,5 L 18.5,7.5 " +
-            "M 16,23 L 16,27 M 13.5,24.5 L 16,27 L 18.5,24.5 " +
-            "M 9,16 L 5,16 M 7.5,13.5 L 5,16 L 7.5,18.5 " +
-            "M 23,16 L 27,16 M 24.5,13.5 L 27,16 L 24.5,18.5"));
+        context.DrawGeometry(palette.Paper, Line(palette.Ink, 2), Geometry.Parse("M 3,6 L 17,6 L 25,14 L 17,22 L 3,22 Z"));
+        context.DrawGeometry(null, Line(palette.Ink, large ? 1.8 : 2.2),
+            Geometry.Parse("M 9,11.5 C 9,9.9 10.2,9 11.6,9 C 13,9 14.2,9.9 14.2,11.3 C 14.2,13 11.8,13.2 11.8,15.2"));
+        context.DrawEllipse(palette.Ink, null, new Point(11.8, 18.3), large ? 1.1 : 1.4, large ? 1.1 : 1.4);
+        context.DrawGeometry(null, Line(palette.Alert, 2.6), Geometry.Parse("M 21,21 L 29,29 M 29,21 L 21,29"));
     }
 
-    // Sheets panel: a sheet with its title block on the right, swapped for another one.
-    private static void TitleBlock(DrawingContext context, (Color Light, Color Dark) palette)
+    // Elements panel: the original position (dashed), the element moved (accent) and the direction.
+    private static void Move(DrawingContext context, Palette palette, bool large)
     {
-        var ink = new SolidColorBrush(palette.Dark);
-        context.DrawRectangle(Brushes.White, null, new Rect(4.5, 7, 21, 15.5));
-        context.DrawRectangle(null, new Pen(ink, 0.9), new Rect(6, 8.5, 18, 12.5));
-        context.DrawRectangle(ink, null, new Rect(19.5, 8.5, 4.5, 12.5));
-        var line = new Pen(Brushes.White, 0.9);
-        foreach (var y in new[] { 11.5, 14, 16.5 }) context.DrawLine(line, new Point(20.4, y), new Point(23.1, y));
-        var light = new SolidColorBrush(Color.FromArgb(120, palette.Dark.R, palette.Dark.G, palette.Dark.B));
-        context.DrawRectangle(light, null, new Rect(7.5, 10, 6, 4.5));
-        context.DrawRectangle(light, null, new Rect(14.5, 10, 3.5, 9.5));
-        context.DrawRectangle(light, null, new Rect(7.5, 15.5, 6, 4));
-        SwapBadge(context, palette);
+        var dashed = Line(palette.Soft, 2);
+        dashed.DashStyle = new DashStyle(new[] { 1.5, 1.5 }, 0);
+        dashed.DashCap = PenLineCap.Flat;
+        context.DrawRoundedRectangle(null, dashed, new Rect(15, 3, 13, 13), 1.5, 1.5);
+        context.DrawRoundedRectangle(palette.Accent, Line(palette.Paper, 1.5), new Rect(4, 15, 13, 13), 1.5, 1.5);
+        context.DrawGeometry(null, Line(palette.Ink, 2), Geometry.Parse("M 28,21 L 22,27 M 22,22.5 L 22,27 L 26.5,27"));
     }
 
-    private static void SwapBadge(DrawingContext context, (Color Light, Color Dark) palette) =>
-        Badge(context, palette, "M 20.8,23.4 A 3.6,3.6 0 0 1 27.2,23.4 M 27.2,21.3 L 27.2,23.4 L 25.1,23.4 M 27.2,27.6 A 3.6,3.6 0 0 1 20.8,27.6 M 20.8,29.7 L 20.8,27.6 L 22.9,27.6");
-
-    private static void Badge(DrawingContext context, (Color Light, Color Dark) palette, string glyph)
+    // Sheets panel: a sheet with its title block highlighted.
+    private static void TitleBlock(DrawingContext context, Palette palette, bool large)
     {
-        context.DrawEllipse(new SolidColorBrush(Shade(palette.Dark, 0.9)), new Pen(Brushes.White, 1.6), new Point(24, 25.5), 6.2, 6.2);
-        var pen = new Pen(Brushes.White, 1.5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-        context.DrawGeometry(null, pen, Geometry.Parse(glyph));
+        context.DrawRoundedRectangle(palette.Paper, Line(palette.Ink, 2), new Rect(3, 6, 26, 20), 1.5, 1.5);
+        context.DrawGeometry(null, Line(palette.Soft, 1.8), Geometry.Parse(large ? "M 7,11 L 15,11 M 7,15 L 12,15" : "M 7,11.5 L 14,11.5"));
+        context.DrawRectangle(palette.Accent, null, new Rect(16, 17, 10.5, 6.5));
+        if (large) context.DrawGeometry(null, Line(palette.Paper, 1.2), Geometry.Parse("M 18,19.3 L 24.5,19.3 M 18,21.6 L 22,21.6"));
     }
 
-    private static Geometry Text(string text, double size, FontWeight weight) =>
-        new System.Windows.Media.FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, weight, FontStretches.Normal), size, Brushes.Black, 1.0)
-            .BuildGeometry(new Point(0, 0));
+    private static Pen Line(Brush brush, double thickness) =>
+        new(brush, thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
 
-    private static Color Shade(Color color, double factor) =>
-        Color.FromRgb((byte)(color.R * factor), (byte)(color.G * factor), (byte)(color.B * factor));
+    private static Color Mix(Color color, Color target, double amount) => Color.FromRgb(
+        (byte)Math.Round(color.R + (target.R - color.R) * amount),
+        (byte)Math.Round(color.G + (target.G - color.G) * amount),
+        (byte)Math.Round(color.B + (target.B - color.B) * amount));
 }

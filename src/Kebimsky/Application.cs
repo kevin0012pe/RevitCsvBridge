@@ -10,6 +10,8 @@ namespace Kebimsky;
 [UsedImplicitly]
 public class Application : ExternalApplication
 {
+    private readonly List<(PushButton Button, string Icon)> _buttons = new();
+
     /// <inheritdoc />
     public override void OnStartup()
     {
@@ -17,6 +19,10 @@ public class Application : ExternalApplication
         try
         {
             CreateRibbon();
+#if !REVIT2023
+            // Revit 2024+ can switch between a light and a dark ribbon while it runs.
+            Application.ThemeChanged += (_, _) => ApplyIcons();
+#endif
             ElementToolsController.Initialize(Application);
             CsvToolWindow.Initialize(Application);
             Diagnostics.Write("Cinta registrada");
@@ -51,8 +57,7 @@ public class Application : ExternalApplication
             var data = new PushButtonData(commandName, "Parámetros\nCSV", typeof(Application).Assembly.Location, commandName);
             var button = (PushButton)panel.AddItem(data);
             button.ToolTip = "Exportar e importar parámetros mediante CSV y configuraciones JSON.";
-            button.Image = RibbonIcons.Get("Csv", large: false);
-            button.LargeImage = RibbonIcons.Get("Csv");
+            _buttons.Add((button, "Csv"));
         }
 
         var elementsPanel = Application.GetRibbonPanels(tabName).FirstOrDefault(item => item.Name == "Elementos")
@@ -71,16 +76,30 @@ public class Application : ExternalApplication
             ?? Application.CreateRibbonPanel(tabName, "Planos");
         AddElementButton<Kebimsky.TitleBlocks.Commands.ChangeTitleBlockCommand>(sheetsPanel, "Cambiar\nmembrete",
             "Cambiar el membrete conservando las casillas Sí/No de Conjunto y Datos, con respaldo y verificación.", "TitleBlock");
+        ApplyIcons();
     }
 
-    private static void AddElementButton<T>(RibbonPanel panel, string text, string description, string icon)
+    private void ApplyIcons()
+    {
+#if REVIT2023
+        const bool dark = false;
+#else
+        bool dark = UIThemeManager.CurrentTheme == UITheme.Dark;
+#endif
+        foreach (var (button, icon) in _buttons)
+        {
+            button.Image = RibbonIcons.Get(icon, large: false, dark: dark);
+            button.LargeImage = RibbonIcons.Get(icon, dark: dark);
+        }
+    }
+
+    private void AddElementButton<T>(RibbonPanel panel, string text, string description, string icon)
         where T : IExternalCommand
     {
         var name = typeof(T).FullName!;
         if (panel.GetItems().Any(item => item.Name == name)) return;
         var button = (PushButton)panel.AddItem(new PushButtonData(name, text, typeof(Application).Assembly.Location, name));
         button.ToolTip = description;
-        button.Image = RibbonIcons.Get(icon, large: false);
-        button.LargeImage = RibbonIcons.Get(icon);
+        _buttons.Add((button, icon));
     }
 }

@@ -1,5 +1,12 @@
 # Comprobaciones de Kebimsky y entregas anteriores
 
+## Iconos «plano técnico» y botones beta atenuados — 0.1.0-preview.32 — 04/12/2026
+
+- **Cambio:** `RibbonIcons` dibuja los seis iconos como línea azul marino con acento ámbar sobre fondo transparente. Parámetros CSV, Mover elementos y Cambiar membrete, en fase beta, se dibujan atenuados hacia gris. Cada icono tiene variante para cinta clara y oscura. En Revit 2025 se elige con `UIThemeManager.CurrentTheme` y se vuelve a aplicar en `ThemeChanged`; en Revit 2023 se usa siempre la clara.
+- **Comprobado:** `BuildPackage.ps1` terminó sin errores para Revit 2023 y 2025, con sus pruebas del núcleo, de interfaz y la verificación de cada MSI. Se generó además el MSI combinado `Kebimsky-0.1.0-preview.32-Revit2023-2025-SingleUser.msi` (66 archivos, verificado sin instalar). Los iconos se renderizaron fuera de Revit con el mismo código y se revisaron en claro y oscuro, a 32 y 16 px.
+- **Instalado:** con `Install.ps1` para el usuario actual en 2023 y 2025. Un registro `Kebimsky.addin` por año apunta a `0.1.0-preview.32` y la huella de `Kebimsky.dll` coincide con el paquete. Revit 2023 estaba abierto: carga la versión nueva al reiniciarlo.
+- **Pendiente en Revit:** ver los iconos en la cinta real (contraste, tamaño pequeño) y el cambio de tema claro/oscuro en Revit 2025.
+
 ## Mover elementos — 0.1.0-preview.31 — 03/12/2026
 
 - Botón nuevo **Elementos → Mover elementos**: ventana no modal con dos distancias en metros como se ve en pantalla (horizontal: + derecha / − izquierda; vertical: + arriba / − abajo), **Mover selección**, lista de desplazamientos guardados con nombre y **Importar…/Exportar…** en JSON `kebimsky.move-offsets` v1. Valores iniciales `-0.26; -0.209`. La configuración se guarda en `%LOCALAPPDATA%\Kebimsky\Mover\desplazamientos.json`; el último desplazamiento usado, cargado o escrito es el valor por defecto al abrir.
