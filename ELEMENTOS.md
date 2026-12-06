@@ -32,7 +32,7 @@ Los alcances **Vista activa** y **Lámina activa** se aplican al contexto con el
 
 La ventana permanece vinculada al proyecto indicado en su cabecera. Si activa otro proyecto, la herramienta se pausa hasta volver al original; para trabajar en el nuevo, cierre la ventana y vuelva a abrirla allí. Si edita el modelo, los resultados se conservan para consultarlos pero debe actualizar la revisión antes de aplicar. **Actualizar catálogo** vuelve a leer los tipos y estilos disponibles sin cerrar la herramienta. La lectura y escritura del modelo se ejecutan mediante eventos externos de Revit; los lotes grandes pueden ocupar temporalmente la aplicación.
 
-La configuración de ejemplo [configs/Cambio-CSRT.json](configs/Cambio-CSRT.json) cambia `CSRT_Habitaciongeneral : 2mm` por `CSRT_HabitacionStandar : 2.5mm` en la vista activa. No impone una condición al nombre de habitación: cambia todas las instancias compatibles del origen indicado dentro de ese alcance. Cargue la familia de destino en Revit antes de usarla.
+La configuración de ejemplo en `configs/` cambia, en la vista activa, una familia de etiqueta de habitación y su tipo (2 mm por 2,5 mm). No impone una condición al nombre de habitación: cambia todas las instancias compatibles del origen indicado dentro de ese alcance. Cargue la familia de destino en Revit antes de usarla.
 
 ### Anotaciones y láminas
 
@@ -62,7 +62,7 @@ Ejemplo: con **Incluir** `baño;accesible`, **Cualquiera** acepta un nombre que 
 
 **Exportar configuración** guarda un archivo JSON compartible con alcance, categoría por regla, orden, origen, destino y condiciones. **Importar configuración** reemplaza la configuración de la ventana y obliga a generar una nueva vista previa. Los tipos se resuelven en cada proyecto por categoría y nombres de familia/tipo; el ID de categoría incorporada evita depender del idioma visible de Revit.
 
-El formato `kebimsky.type-rules` exporta la versión `2` y admite importar la versión `1`. Las reglas antiguas deducen su categoría cuando las familias cargadas permiten identificarla sin ambigüedad; en caso contrario debe elegirla antes de analizar o exportar. Los archivos malformados y versiones desconocidas se rechazan. Si el destino no está cargado, tiene coincidencias ambiguas o no es compatible con un elemento, la vista previa lo indica; la herramienta no carga familias automáticamente. El ejemplo CSRT se mantiene en versión 1 para comprobar esa compatibilidad.
+El formato `kebimsky.type-rules` exporta la versión `2` y admite importar la versión `1`. Las reglas antiguas deducen su categoría cuando las familias cargadas permiten identificarla sin ambigüedad; en caso contrario debe elegirla antes de analizar o exportar. Los archivos malformados y versiones desconocidas se rechazan. Si el destino no está cargado, tiene coincidencias ambiguas o no es compatible con un elemento, la vista previa lo indica; la herramienta no carga familias automáticamente. El ejemplo incluido se mantiene en versión 1 para comprobar esa compatibilidad.
 
 ## Limpiar etiquetas
 

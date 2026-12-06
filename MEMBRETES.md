@@ -8,7 +8,7 @@ Antes de modificar crea un JSON en `%LOCALAPPDATA%\Kebimsky\Membretes\Respaldos`
 
 Comprueba los valores antes y después del commit, el plano propietario, la posición, la rotación y el anclaje. Si faltan campos, son ambiguos, no son compatibles o no conservan el valor esperado, revierte la operación. Una operación completada permite un solo Deshacer. No guarda ni sincroniza el proyecto.
 
-El alcance sigue el código original de `src/MembretesHAL`: un membrete por operación, únicamente casillas de Conjunto y Datos. Otros grupos, textos, números y parámetros de tipo/plano/proyecto no se transfieren. No carga familias ni crea parámetros. Los grupos de Revit no se editan.
+El alcance sigue el de la herramienta de membretes de la que se partió (ese código no está en este repositorio): un membrete por operación, únicamente casillas de Conjunto y Datos. Otros grupos, textos, números y parámetros de tipo/plano/proyecto no se transfieren. No carga familias ni crea parámetros. Los grupos de Revit no se editan.
 
 La integración utiliza identificadores de 64 bits para Revit 2025 y la API de grupos `GetGroupTypeId`, conservando compatibilidad con Revit 2023. El módulo está en `src/Kebimsky/TitleBlocks`; se compila dentro de `Kebimsky.dll` y usa el registro existente de Kebimsky.
 
