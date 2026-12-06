@@ -1,15 +1,15 @@
 # Comprobaciones de Kebimsky y entregas anteriores
 
-## Progreso, Cancelar y catálogo de vínculos en la exportación CSRT/COBie — 0.1.0-preview.29 — 02/12/2026
+## Progreso, Cancelar y catálogo de vínculos en la exportación en formato largo — 0.1.0-preview.29 — 02/12/2026
 
 - La exportación larga se ejecuta por tramos de unos 150 ms (un `ExternalEvent` por tramo) con barra de progreso y botón «Cancelar». El resumen JSON añade `VinculosDeParametros` y `ParametrosSinVinculoDeProyecto`. El formato del CSV no cambia.
 - Ejecutado: 71/71 pruebas del núcleo en .NET Framework 4.8 y .NET 8 (una nueva: avance por tramos en las tres etapas, progreso que no retrocede, cancelación sin tocar el archivo anterior ni dejar temporales, mismo contenido byte a byte que la escritura de una vez, catálogo de vínculos en el JSON). UiSmoke: progreso a 100 %, «Cancelar» habilitado con el resto de órdenes en espera, cancelación que conserva la exportación anterior (captura `exportar-largo-progreso.png`).
 - Entrega `0.1.0-preview.29` (MSI `0.1.29`) generada con `BuildPackage.ps1` para Revit 2023 y 2025 (pruebas del núcleo, UiSmoke, ElementToolsUiSmoke, carga WPF de 2025 y verificación de ambos MSI) e instalada el 02/12/2026 en `Kebimsky/0.1.0-preview.29`; hashes verificados y un único registro por año. Siguen las dos advertencias CS0649 de preview.28. Generada desde el árbol de trabajo sin confirmar sobre `7ea6f1a`.
 - No ejecutado en Revit: `RevitLongExportService` y `RevitLongExportSession` siguen solo compilados contra las API de 2023 y 2025. Pendiente: que la ventana se repinte y acepte «Cancelar» entre tramos, la detención al editar el modelo durante la lectura (`DocumentChanged`), la lectura de `ParameterBindings` y todo lo pendiente de preview.28.
 
-## Exportación CSRT/COBie en formato largo — 0.1.0-preview.28 — 02/12/2026
+## Exportación en formato largo — 0.1.0-preview.28 — 02/12/2026
 
-- Nueva exportación de solo lectura (botón «Exportar CSRT/COBie…», opción «Solo la selección») según `ESPEC_Llenado_NoAplica_CSV.md`, sección 5. No aplica reglas de llenado ni escribe en el modelo.
+- Nueva exportación de solo lectura (botón de formato largo en la pestaña Exportar, opción «Solo la selección») según `ESPEC_Llenado_NoAplica_CSV.md`, sección 5. No aplica reglas de llenado ni escribe en el modelo. Lee parámetros `COBie` y el prefijo de proyecto compilado en el complemento.
 - Ejecutado: 70/70 pruebas del núcleo (dos nuevas: vacío frente a 0, texto con `;`, comillas, salto de línea y Unicode, espacios, resumen JSON, dos exportaciones con la misma huella, rechazo de filas desordenadas, repetidas o incoherentes conservando el archivo anterior). UiSmoke con el flujo estimar → confirmar → escribir sobre un modelo simulado.
 - Entrega `0.1.0-preview.28` (MSI `0.1.28`) generada con `BuildPackage.ps1` para Revit 2023 y 2025 e instalada el 02/12/2026 en `Kebimsky/0.1.0-preview.28`; hashes verificados y un único registro por año. La compilación deja dos advertencias CS0649 por los campos `ConfirmOverride` y `LongExportPathOverride`, que solo asignan las pruebas. Generada desde el árbol de trabajo sin confirmar sobre `7ea6f1a`.
 - No ejecutado: la lectura real de Revit (`RevitLongExportService`) solo está compilada contra las API de 2023 y 2025. Fases, grupos, worksets, propietario, `VariaEnGrupos`, unidades y rendimiento en un modelo grande están pendientes de prueba en Revit.
@@ -108,7 +108,7 @@ Para la comprobación funcional en una copia de un proyecto: abrir la herramient
 
 ## Integración de membretes — 14 de noviembre de 2026
 
-La versión `0.1.0-preview.13` incorpora **Kebimsky → Planos → Cambiar membrete**, a partir del código original de MembretesHAL. Se adaptaron los IDs a 64 bits y la lectura de grupos a `GetGroupTypeId`. Mantiene la transferencia exclusiva de casillas Sí/No de Conjunto/Datos, respaldo previo y verificación antes/después del commit con reversión.
+La versión `0.1.0-preview.13` incorpora **Kebimsky → Planos → Cambiar membrete**, a partir de un complemento de membretes anterior que no está en este repositorio. Se adaptaron los IDs a 64 bits y la lectura de grupos a `GetGroupTypeId`. Mantiene la transferencia exclusiva de casillas Sí/No de Conjunto/Datos, respaldo previo y verificación antes/después del commit con reversión.
 
 - Compilaciones finales Release.R23 y Release.R25: cero errores y cero advertencias.
 - 30 comprobaciones de interfaz/respaldo aprobadas: incluye cinco nuevas para búsqueda, bloqueo sin destino, IDs de 64 bits y casillas marcadas/desmarcadas en JSON. Capturas normales y mínimas revisadas en `artifacts/element-tools-ui-v13`.
